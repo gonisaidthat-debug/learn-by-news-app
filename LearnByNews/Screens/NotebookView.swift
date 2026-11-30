@@ -455,6 +455,36 @@ final class NotebookModel: ObservableObject {
         redo = kept; open = nil; input = ""; requestScroll(kept); focusRequest += 1
     }
 
+    /// 나누기 상자를 연 문장 id (goni 2026-11-30 "잘못 붙였는데 다시 뗄 수가 없네")
+    @Published var splitting: String?
+    /// 문장 둘로 나누기(합치기의 반대, 웹 b199e3d와 같은 규칙): 서버가 앞 문장(kept)에 채점을 남기고 뒤(added)를 시도 없는 새 문장으로 끼운다 → 전체 다시 받기.
+    /// 나눈 뒤: 안 쓴 지금 문장이면 앞 문장이 지금 문장(치던 글 유지) / 다시 쓰기로 열린 문장이면 다시 쓰기를 접고 뒤 문장부터 / 이미 쓴 문장이면 새 문장이 지금 문장(치던 글 비움).
+    /// 다시 쓰기(pass) 중: 진행 목록에 새 문장을 kept 다음에 넣고 done은 그대로; 커서 문장이면 커서는 앞에 남고, 지나온 문장이면 커서를 새 문장으로
+    func split(_ sid: String, at: Int) async {
+        err = nil
+        let wasCurrent = redo == nil && current?.id == sid, wasRedo = redo == sid
+        let keepInput = (wasCurrent || (wasRedo && pass != nil)) ? input : ""
+        do {
+            let r = try await SyncManager.shared.splitSentence(sid, at: at)
+            AppLog.shared.info("notebook", "split sentence", ["sentence": sid, "at": "\(at)", "added": r.added])
+            splitting = nil
+            await reload()
+            if let pass {
+                if let i = pass.firstIndex(of: sid) { var p = pass; p.insert(r.added, at: i + 1); self.pass = p }
+                RedoProgress(ids: self.pass ?? [], done: passDoneForServer()).save(id)
+                if passSubmitted.contains(sid) { redo = r.added; input = ""; requestScroll(r.added) }   // 지나온 문장 → 새 문장을 이번 회차에 쓴다
+                else if wasRedo { redo = sid; input = keepInput }                                        // 커서 문장 → 커서는 앞 문장에
+            } else if wasRedo {
+                redo = nil; input = ""; requestScroll(r.added)   // 다시 쓰기를 접고 뒤 문장(첫 안 쓴 문장)부터
+            } else if wasCurrent {
+                input = keepInput                                // 앞 문장이 그대로 지금 문장
+            } else {
+                input = ""; requestScroll(r.added)              // 새 문장이 지금 문장
+            }
+            focusRequest += 1
+        } catch { err = error.localizedDescription }
+    }
+
     /// 열람 화면에서 합친 뒤 공책(쓰기)으로 넘어올 때 바로 다시 쓰기 모드로 열 문장
     static var pendingRedo: [String: String] = [:]
 
@@ -744,6 +774,10 @@ struct NotebookView: View {
         return findTerm == nil ? "" : "\(hits.count)문장"
     }
     private func closeFind() { findOpen = false; findText = ""; findCursor = nil; findHit = nil; findFocused = false }
+    /// 지금 쓰는 문장(또는 다시 쓰기로 연 문장) 아래 나누기 상자
+    private func splitPicker(_ x: Sentence) -> some View {
+        Entry { SplitPicker(text: x.text, onPick: { at in Task { await m.split(x.id, at: at) } }, onClose: { m.splitting = nil }).padding(.vertical, 4) }
+    }
     @ViewBuilder private func findBar(_ d: ArticleDetail, upto: Int) -> some View {
         let hits = findHits(d, upto: upto)
         HStack(spacing: 10) {
@@ -799,6 +833,8 @@ struct NotebookView: View {
             if let sid = ProcessInfo.processInfo.environment["LBN_AUTOREMOVE"], m.data?.sentences.contains(where: { $0.id == sid }) == true { _ = await m.remove(sid) }
             // 화면 확인용: LBN_AUTOOPEN=<문장 id> 이면 그 항목을 펼친다. LBN_AUTOVOID=<문장 id> 이면 그 문장의 지금 번역을 "잘못 눌렀다"로 표시한 뒤 입력을 접고 항목을 펼친다
             if let sid = ProcessInfo.processInfo.environment["LBN_AUTOOPEN"] { m.open = sid; m.requestScroll(sid) }
+            // 화면 확인용: LBN_AUTOSPLIT=<문장 id>:<at> 이면 그 문장의 나누기 상자를 열고 2초 뒤 그 자리에서 나눈다
+            if let v = ProcessInfo.processInfo.environment["LBN_AUTOSPLIT"] { let p = v.split(separator: ":").map(String.init); if p.count == 2, let at = Int(p[1]) { m.splitting = p[0]; try? await Task.sleep(for: .seconds(2)); await m.split(p[0], at: at) } }
             // 화면 확인용: LBN_FIND=<말> 이면 찾기 칸을 열고 그 말로 한 번 이동한다
             if let q = ProcessInfo.processInfo.environment["LBN_FIND"], let d = m.data { findOpen = true; findText = q; try? await Task.sleep(for: .seconds(3)); let total = d.sentences.count; findStep(findHits(d, upto: m.browse ? total : (m.frontIdx ?? total)), +1) }
             // 화면 확인용: LBN_AUTOPIN=<문장 id> 이면 그 문장의 첫 지적 표현을 표현장에 붙인다("붙여 둠 ✓"·"써 보기" 확인용)
@@ -930,6 +966,7 @@ struct NotebookView: View {
                         if m.redo == nil, !m.browse, let cur = m.current {
                             if let f = m.frontIdx, f > 0, d.sentences[f - 1].paragraph != cur.paragraph { BlankLine() }
                             inputBlock(cur)
+                            if m.splitting == cur.id { splitPicker(cur) }
                         }
                         foot(d, waiting: waiting)
                     }
@@ -1002,6 +1039,7 @@ struct NotebookView: View {
             .id(x.id)
         } else if m.redo == x.id {
             inputBlock(x)
+            if m.splitting == x.id { splitPicker(x) }
         } else if let f = m.inflight[x.id] {
             Entry(stamp: AnyView(Stamp(kind: f.error != nil ? .error : f.pending ? .waiting : .busy))) {
                 Text(x.text).enLine()
@@ -1032,6 +1070,10 @@ struct NotebookView: View {
                 onRestore: m.browse ? nil : { a in Task { await m.restoreAttempt(a) } },
                 onMergePrev: mergeTarget(x, d: d, dir: "prev"),
                 onMergeNext: mergeTarget(x, d: d, dir: "next"),
+                onSplit: m.browse || x.text.split(whereSeparator: { $0.isWhitespace }).count < 2 ? nil : { m.splitting = m.splitting == x.id ? nil : x.id },
+                splitting: m.splitting == x.id,
+                onSplitAt: { at in Task { await m.split(x.id, at: at) } },
+                onSplitClose: { m.splitting = nil },
                 highlight: focusId == x.id || findHit == x.id,
                 bookmarked: m.bookmark?.sentenceId == x.id,
                 reviewTimes: d.reviews.map(\.createdAt),   // 회차 열람이면 asOfRound가 그 회차까지로 잘라 둔 reviews
@@ -1115,6 +1157,7 @@ struct NotebookView: View {
                 } else if let cur {
                     if session.inSession { Tiny(title: "건너뛰기") { m.submit(skip: true) } }
                     Tiny(title: "제거") { toRemove = cur }
+                    if cur.text.split(whereSeparator: { $0.isWhitespace }).count > 1 { Tiny(title: m.splitting == cur.id ? "나누기 접기" : "✂\u{FE0E} 둘로 나누기") { m.splitting = m.splitting == cur.id ? nil : cur.id } }   // 합치기의 반대 (2026-11-30)
                     if m.redo != nil {
                         if m.pass == nil { Tiny(title: "취소") { m.cancelRedo() } }   // 다시 쓰기(pass) 중엔 그만두기 버튼이 없다 — 진행은 완주할 때만 지운다 (2026-11-24)
                         if m.pass != nil { Tiny(title: "이전 회차 열람") { router.shelfPath.append(.notebook(id: articleId, browse: true)) } }

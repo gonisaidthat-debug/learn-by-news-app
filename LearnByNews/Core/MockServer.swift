@@ -178,7 +178,7 @@ struct MockState {
     private func sents(of aid: String) -> [[String: Any]] { sentences.filter { $0["article_id"] as? String == aid }.sorted { ($0["idx"] as! Int) < ($1["idx"] as! Int) } }
 
     mutating func handle(method: String, path: String, query: String, body: [String: Any]) -> (Int, Any) {
-        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks"]
+        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks"]
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
@@ -301,6 +301,30 @@ struct MockState {
             sentences.removeAll { $0["id"] as? String == drop["id"] as? String }
             for (n, s) in sents(of: aid).enumerated() { let j = sentences.firstIndex { $0["id"] as? String == s["id"] as? String }!; sentences[j]["idx"] = n }
             return (200, ["ok": true, "kept": keep["id"]!, "text": text])
+        case "POST /api/sentences/:id/split":
+            // 둘로 나누기(2026-11-30): 앞 문장은 id·채점 그대로 글만 앞부분, 뒤는 시도 없는 새 문장을 바로 다음에. 형광펜·포스트잇 소속 옮김
+            guard let i = sentences.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 문장"]) }
+            let words = (sentences[i]["text"] as! String).trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            let at = (body["at"] as? Int) ?? 0
+            guard at >= 1, at < words.count else { return (400, ["error": "나눌 자리가 아닙니다"]) }
+            let aid = sentences[i]["article_id"] as! String
+            let front = words[..<at].joined(separator: " "), back = words[at...].joined(separator: " ")
+            sentences[i]["text"] = front
+            let newId = nextId("sx")
+            let row: [String: Any] = ["id": newId, "article_id": aid, "idx": 0, "paragraph": sentences[i]["paragraph"] ?? 0, "text": back, "attempt": NSNull(), "history": []]
+            var order = sents(of: aid); let pos = order.firstIndex { $0["id"] as? String == id }!
+            order.insert(row, at: pos + 1); sentences.insert(row, at: i + 1)
+            for (n, s) in order.enumerated() { let j = sentences.firstIndex { $0["id"] as? String == s["id"] as? String }!; sentences[j]["idx"] = n }
+            for k in highlights.indices where highlights[k]["sentence_id"] as? String == id {
+                let s0 = highlights[k]["start_word"] as! Int, e0 = highlights[k]["end_word"] as! Int
+                if s0 >= at { highlights[k]["sentence_id"] = newId; highlights[k]["start_word"] = s0 - at; highlights[k]["end_word"] = e0 - at }
+                else if e0 >= at { highlights[k]["end_word"] = at - 1; highlights[k]["span"] = words[s0..<at].joined(separator: " ") }
+            }
+            for k in phrases.indices where phrases[k]["sentence_id"] as? String == id {
+                let ph = phrases[k]["phrase"] as! String
+                if !front.contains(ph), back.contains(ph) { phrases[k]["sentence_id"] = newId }
+            }
+            return (200, ["ok": true, "kept": id, "added": newId, "text": front, "added_text": back])
         case "DELETE /api/attempts/:id":
             return (200, ["ok": true, "removed": true])
         case "PUT /api/attempts/:id/void":

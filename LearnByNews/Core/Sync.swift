@@ -386,6 +386,11 @@ final class SyncManager: ObservableObject {
     }
     /// 합치기. 남은(kept) 문장 id를 돌려준다. 서버는 붙는 쪽의 채점·표현·형광펜을 kept로 옮긴다
     @discardableResult
+    /// 문장 둘로 나누기(2026-11-30): 온라인에서만(큐 없음 — 새 문장 id가 바로 필요). 나눈 뒤 전체를 다시 받는다(글·idx·형광펜·포스트잇 소속이 바뀐다)
+    func splitSentence(_ sid: String, at: Int) async throws -> API.SplitResult {
+        guard Connectivity.shared.isOnline, !Self.isTemp(sid) else { throw APIError.network("연결되면 나눌 수 있다") }
+        let r = try await API.shared.split(sid, at: at); Cache.shared.needsFull = true; return r
+    }
     func mergeSentence(_ sid: String, dir: String) async throws -> String? {
         if Connectivity.shared.isOnline, !Self.isTemp(sid) {
             do { let r = try await API.shared.merge(sid, dir: dir); Cache.shared.needsFull = true; return r.kept }

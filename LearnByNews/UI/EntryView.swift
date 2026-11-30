@@ -137,6 +137,11 @@ struct EntryView: View {
     /// 채점된 문장끼리 합치기 (같은 문단의 앞/뒤 문장이 있을 때만). 두 문장의 기록은 남고, 합쳐진 문장을 다시 쓴다
     var onMergePrev: (() -> Void)?
     var onMergeNext: (() -> Void)?
+    /// 문장 둘로 나누기(2026-11-30, 합치기의 반대): ⋯ 안 "✂ 둘로 나누기" → 단어 상자(splitting)에서 단어를 누르면 onSplitAt(at)
+    var onSplit: (() -> Void)?
+    var splitting = false
+    var onSplitAt: ((Int) -> Void)?
+    var onSplitClose: (() -> Void)?
     var highlight = false
     var bookmarked = false
     /// 이 공책의 총평 시각들(오래된 순이든 아니든): 이전 시도의 회차 = 그 시도보다 앞선 총평 수 + 1 (회차 열람이면 그 회차까지로 잘린 것이 온다)
@@ -374,9 +379,10 @@ struct EntryView: View {
                     .frame(height: Theme.lh)
                     .help(sp?.isMastered == true ? "습득 완료. 누르면 되돌린다" : sp != nil ? "문장이 표현장에 붙어 있다. 누르면 습득 완료. 떼려면 표현장에서 ×" : "이 문장 통째로 표현장에 붙인다 (뜻 = 참고 번역). 응용·시험·테이프에도 들어간다")
                 }
-                if onMergePrev != nil || onMergeNext != nil, !moreOpen { Tiny(title: "⋯") { moreOpen = true }.frame(height: Theme.lh).help("드물게 쓰는 것: 잘못 끊긴 문장 합치기") }
+                if onMergePrev != nil || onMergeNext != nil || onSplit != nil, !moreOpen { Tiny(title: "⋯") { moreOpen = true }.frame(height: Theme.lh).help("드물게 쓰는 것: 잘못 끊긴 문장 합치기 · 둘로 나누기") }
                 if moreOpen, let onMergePrev { Tiny(title: "↑\u{FE0E} 앞과 합치기", action: onMergePrev).frame(height: Theme.lh).help("두 문장의 기록은 남고, 합쳐진 문장을 다시 쓴다") }
                 if moreOpen, let onMergeNext { Tiny(title: "↓\u{FE0E} 뒤와 합치기", action: onMergeNext).frame(height: Theme.lh).help("두 문장의 기록은 남고, 합쳐진 문장을 다시 쓴다") }
+                if moreOpen, let onSplit { Tiny(title: splitting ? "나누기 접기" : "✂\u{FE0E} 둘로 나누기", action: onSplit).frame(height: Theme.lh).help("새 문장이 시작될 단어를 고른다. 앞 문장은 채점 그대로, 뒤는 새 문장") }
             }
             .task {
                 #if DEBUG
@@ -385,6 +391,7 @@ struct EntryView: View {
                 #endif
             }
         }
+        if splitting, let onSplitAt { SplitPicker(text: s.text, onPick: onSplitAt, onClose: onSplitClose ?? {}).padding(.vertical, 4) }
         historyBlock
         ForEach(revoked) { rv in
             Text("⟲\u{FE0E} 습득 완료 취소 · \(rv.phrase) — 이 문장에서 틀려서 표현장에 다시 보인다").font(Theme.hand(18)).foregroundStyle(Theme.red)
@@ -785,6 +792,37 @@ struct SpeakIcon: View {
             Text(on ? "■\u{FE0E}" : "🔊").font(.system(size: size)).foregroundStyle(on ? Theme.red : color).padding(padding)
         }
         .buttonStyle(.plain).accessibilityLabel(on ? "멈춤" : "읽어 주기")
+    }
+}
+
+/// 문장 둘로 나누기 상자 (goni 2026-11-30, 웹 b199e3d): 문장을 단어로 펼쳐 "새 문장이 시작될 단어"를 한 번 누르면 바로 나뉜다(확인 없음 — 잘못 나눴으면 다시 붙인다).
+/// 첫 단어는 못 누른다. 단어 번호는 trim 뒤 공백으로 끊은 0부터(형광펜 start_word와 같은 기준). × 또는 Esc로 닫기
+struct SplitPicker: View {
+    var text: String
+    var onPick: (Int) -> Void
+    var onClose: () -> Void
+    var body: some View {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("✂\u{FE0E} 새 문장이 시작될 단어를 누른다").font(Theme.hand(18)).foregroundStyle(Theme.pencil)
+                Spacer(minLength: 8)
+                Tiny(title: "×", size: 20, action: onClose).keyboardShortcut(.escape, modifiers: []).accessibilityLabel("나누기 닫기")
+            }
+            FlowLayout(spacing: 6, rowSpacing: 4) {
+                ForEach(Array(words.enumerated()), id: \.offset) { i, w in
+                    Button { if i > 0 { onPick(i) } } label: {
+                        Text(w).font(Theme.print(16)).foregroundStyle(i == 0 ? Theme.pencil : Theme.ink)
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(i == 0 ? 0 : 0.05)))
+                    }
+                    .buttonStyle(.plain).disabled(i == 0)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.paper.opacity(0.9)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Theme.pencil))
     }
 }
 

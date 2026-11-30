@@ -139,6 +139,10 @@ final class API {
     func cancelAttempt(_ attemptId: String) async throws -> Cancelled { try await send("DELETE", "/api/attempts/\(attemptId)") }
     struct MergeBody: Encodable { var dir: String }
     struct Merged: Decodable { var ok: Bool; var kept: String; var text: String }
+    struct SplitBody: Encodable { var at: Int }
+    struct SplitResult: Decodable { var ok: Bool; var kept: String; var added: String; var text: String; var addedText: String }
+    /// 문장 둘로 나누기(2026-11-30, 합치기의 반대): at = 뒤 문장이 시작하는 단어 번호(trim 뒤 공백으로 끊은 0부터). 1 ≤ at < 단어 수 아니면 400. 앞 문장이 id·채점을 그대로, 뒤는 시도 없는 새 문장
+    func split(_ sentenceId: String, at: Int) async throws -> SplitResult { try await send("POST", "/api/sentences/\(sentenceId)/split", body: SplitBody(at: at)) }
     func merge(_ sentenceId: String, dir: String) async throws -> Merged { try await send("POST", "/api/sentences/\(sentenceId)/merge", body: MergeBody(dir: dir)) }
     struct Trashed: Decodable { var ok: Bool; var trashId: String? }
     /// 문장·채점·표현·형광펜을 서버 휴지통에 담고 지운다. trash_id로 되살릴 수 있다
