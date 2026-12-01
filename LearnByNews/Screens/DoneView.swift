@@ -342,10 +342,9 @@ struct DoneView: View {
                                 Tiny(title: "다시 시도") { Task { await m.requestReview() } }
                             }
                         }
+                        // "총평 다시 받기 ↻"는 뺐다 (goni 2026-12-01 "이거는 왜 있는거야?" — 회차를 총평 개수로 세서 누르면 한 문장도 안 쓰고 회차가 올라갔다, 웹 6b1a5a4).
+                        // 총평은 회차가 끝날 때만: 처음 다 끝냈을 때 자동 한 번, 처음부터 다시 쓰기를 끝냈을 때 그 회차 총평. 실패하면 위 빨간 이유 + "다시 시도"(총평이 없을 때만 나온다)
                         FlowLayout(spacing: 14) {
-                            if latest != nil, !m.reviewing, remaining == 0 {
-                                Tiny(title: "총평 다시 받기 ↻\u{FE0E}") { Task { await m.requestReview() } }
-                            }
                             if remaining == 0, !m.reviewing {
                                 if let p = m.progress {
                                     Tiny(title: "처음부터 다시 쓰기 이어서 (\(p.done.count) / \(p.ids.count)) →\u{FE0E}", color: Theme.red) { router.shelfPath = [.notebook(id: d.id)] }
