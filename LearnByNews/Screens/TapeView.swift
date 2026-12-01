@@ -4,6 +4,7 @@ import SwiftUI
 struct TapeView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var t = TapePlayer.shared
+    @State private var articlePickOpen = false   // 기사 고르는 목록 열림
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -33,6 +34,7 @@ struct TapeView: View {
                         }
                     }
                     .padding(.horizontal, 4).padding(.bottom, 8)
+                    articlePick.padding(.horizontal, 4).padding(.bottom, 8)
                     controls.padding(.bottom, 6)
                     if let p = t.current {
                         // 듣다가 습득 완료 찍기/떼기 (목록 순서는 그대로, 표시만 바뀐다)
@@ -43,7 +45,15 @@ struct TapeView: View {
                             Spacer(minLength: 0)
                             StarRow(stars: p.stars, size: 16) { w in Task { await t.setWeight(p, w) } }   // 중요도 별
                         }
-                        .padding(.horizontal, 4).padding(.bottom, 10)
+                        .padding(.horizontal, 4).padding(.bottom, 4)
+                        // 카드의 기사 제목 + "이 기사만"(그 기사 하나로 좁힌다; 이미 그 기사 하나만 골라져 있으면 숨김)
+                        if let title = p.articleTitle, !title.isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(title).font(Theme.hand(16)).foregroundStyle(Theme.pencil).lineLimit(1)
+                                if t.articles != [p.articleId] { Tiny(title: "이 기사만", size: 16) { t.set(articles: [p.articleId]) } }
+                            }
+                            .padding(.horizontal, 4).padding(.bottom, 10)
+                        } else { Spacer().frame(height: 6) }
                     }
                     settings.padding(.bottom, 14)
                     if let e = t.err { ErrorText(message: e).padding(.bottom, 8) }
@@ -62,8 +72,48 @@ struct TapeView: View {
             #if DEBUG
             if let r = ProcessInfo.processInfo.environment["LBN_RANGE"] { let p = r.split(separator: "-").compactMap { Int($0) }; if p.count == 2 { t.set(range: p[0]...p[1]) } }
             if ProcessInfo.processInfo.environment["LBN_TAPEPLAY"] == "1" { t.play() }   // 화면 확인용
+            if let a = ProcessInfo.processInfo.environment["LBN_TAPEARTICLE"] { t.set(articles: a.split(separator: ",").map(String.init), save: false) }   // 화면 확인용: 기사 필터
+            if ProcessInfo.processInfo.environment["LBN_TAPEPICK"] == "1" { articlePickOpen = true }   // 화면 확인용: 기사 목록 열림
             if ProcessInfo.processInfo.environment["LBN_TAPEMASTER"] == "1", let p = t.current { await t.toggleMastered(p) }   // 화면 확인용: 첫 카드에 도장
             #endif
+        }
+    }
+
+    /// 기사 필터 줄 "기사 [전부 ▾] ×" + 열린 목록(✓ 제목 · 장수). 기사가 하나뿐이면 없음 (goni 2026-12-01)
+    @ViewBuilder private var articlePick: some View {
+        let opts = t.articleOptions()
+        if opts.count >= 2 {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("기사").font(Theme.hand(18)).foregroundStyle(Theme.pencil)
+                    Button { withAnimation(.easeInOut(duration: 0.15)) { articlePickOpen.toggle() } } label: {
+                        Text(t.articleLabel() + " ▾").font(Theme.hand(18)).foregroundStyle(t.articles.isEmpty ? Theme.ink : Theme.red).lineLimit(1)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Theme.paper, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    if !t.articles.isEmpty { Tiny(title: "×", size: 18) { t.set(articles: []) }.accessibilityLabel("기사 필터 해제") }
+                }
+                if articlePickOpen {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Tiny(title: "전부", color: t.articles.isEmpty ? Theme.ink : Theme.pencil, size: 18) { t.set(articles: []); articlePickOpen = false }.frame(height: Theme.lh)
+                        ForEach(opts) { o in
+                            let on = t.articles.contains(o.id)
+                            Button { t.toggleArticle(o.id) } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(on ? "✓" : " ").font(Theme.hand(17)).foregroundStyle(Theme.red).frame(width: 14)
+                                    Text(o.title).font(Theme.hand(18)).foregroundStyle(on ? Theme.ink : Theme.pencil).lineLimit(1)
+                                    Text("\(o.count)").font(Theme.hand(16)).foregroundStyle(Theme.pencil)
+                                }
+                                .frame(height: Theme.lh).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Theme.paper.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
         }
     }
 

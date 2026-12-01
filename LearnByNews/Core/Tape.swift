@@ -31,9 +31,39 @@ final class TapePlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     /// 별 개수 필터(goni 2026-11-19): 0 = 전부, 1~3 = 그 개수 이상. 묶음·범위와 ∩. 기억
     @Published var minStars: Int = UserDefaults.standard.integer(forKey: "lbn_tape_stars") { didSet { UserDefaults.standard.set(minStars, forKey: "lbn_tape_stars") } }
     func starCount(_ n: Int) -> Int { basePool().filter { $0.stars >= n }.count }
+    /// 기사 필터(goni 2026-12-01 "특정 기사에서 수집된 표현만 듣고 싶은거야", "기사 멀티 선택도"): 고른 기사 id들(비면 전부). 기사끼리 OR, 묶음·범위·별과 AND. 기억(목록)
+    @Published private(set) var articles: [String] = TapePlayer.loadArticles()
+    private static func loadArticles() -> [String] {
+        if let a = UserDefaults.standard.stringArray(forKey: "lbn_tape_articles") { return a }
+        if let one = UserDefaults.standard.string(forKey: "lbn_tape_article"), !one.isEmpty { return [one] }   // 하나만 고르던 때의 값은 한 개짜리로
+        return []
+    }
+    private func saveArticles() { UserDefaults.standard.set(articles, forKey: "lbn_tape_articles") }
+    struct ArticleOption: Identifiable { var id: String; var title: String; var count: Int; var maxSeq: Int }
+    /// 고를 수 있는 기사: 표현을 가장 최근에 붙인 기사(가장 큰 seq)부터. 옆 숫자는 지금 묶음 기준 장수(phrase·meaning 둘 다 있는 것만). 지워져 제목이 없는 표현은 "전부"에서만
+    func articleOptions() -> [ArticleOption] {
+        var m: [String: ArticleOption] = [:]
+        for p in all where !p.articleId.isEmpty && !(p.articleTitle ?? "").isEmpty {
+            let inBucket = bucket == .all || (p.isMastered == (bucket == .mastered))
+            let counts = inBucket && !p.phrase.isEmpty && !p.meaning.isEmpty ? 1 : 0
+            if var o = m[p.articleId] { o.count += counts; o.maxSeq = max(o.maxSeq, p.seq ?? 0); m[p.articleId] = o }
+            else { m[p.articleId] = ArticleOption(id: p.articleId, title: p.articleTitle ?? "", count: counts, maxSeq: p.seq ?? 0) }
+        }
+        return m.values.sorted { $0.maxSeq > $1.maxSeq }
+    }
+    /// 칸의 글: 고른 게 없으면 "전부", 있으면 첫 기사 제목(목록 순서 기준) + 둘 이상이면 " 외 n"
+    func articleLabel() -> String {
+        guard !articles.isEmpty else { return "전부" }
+        let opts = articleOptions().filter { articles.contains($0.id) }
+        guard let first = opts.first else { return "전부" }
+        return first.title + (opts.count > 1 ? " 외 \(opts.count - 1)" : "")
+    }
+    func set(articles a: [String], save: Bool = true) { stop(); articles = a; if save { saveArticles() }; rebuild() }
+    func toggleArticle(_ id: String) { set(articles: articles.contains(id) ? articles.filter { $0 != id } : articles + [id]) }
     private func basePool() -> [Phrase] {
         all.filter { bucket == .all || ($0.isMastered == (bucket == .mastered)) }
             .filter { p in range.map { r in p.seq.map(r.contains) ?? false } ?? true }
+            .filter { articles.isEmpty || articles.contains($0.articleId) }
     }
 
     private let synth = AVSpeechSynthesizer()
@@ -56,6 +86,9 @@ final class TapePlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         do { all = try await API.shared.phrases(); err = nil }
         catch let e as APIError where e.isNetwork { if all.isEmpty { err = e.localizedDescription } }
         catch { err = error.localizedDescription }
+        // 지워진 기사는 고른 목록에서 뺀다
+        let known = Set(articleOptions().map(\.id))
+        if articles.contains(where: { !known.contains($0) }) { articles = articles.filter(known.contains); saveArticles() }
         rebuild()
     }
     func rebuild() {
@@ -116,7 +149,7 @@ final class TapePlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     func toggleOnce(_ text: String) { speakingOnce == text ? stopOnce() : speakOnce(phrase: text) }
     /// 표현장 포스트잇 ▶: 묶음 전체·범위 없음·최근 순으로 두고 그 표현부터 바로 재생 (goni 2026-11-19)
     func startFrom(_ p: Phrase) {
-        stop(); bucket = .all; range = nil; order = .recent; minStars = 0
+        stop(); bucket = .all; range = nil; order = .recent; minStars = 0; articles = []   // 기사 필터도 푼다(저장 안 함)
         if all.isEmpty, let c = Cache.shared.phrases(q: "") { all = c }
         if !all.contains(where: { $0.id == p.id }) { all.insert(p, at: 0) }
         rebuild()
