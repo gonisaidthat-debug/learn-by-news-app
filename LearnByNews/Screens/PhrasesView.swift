@@ -120,7 +120,8 @@ struct PhrasesView: View {
                     Spacer(minLength: 4)
                     Text(p.articleTitle ?? "").font(Theme.hand(15)).foregroundStyle(Theme.pencil)
                     // 그 문장으로 (goni 2026-11-24 "그 위치로 이동하는 버튼도 있음 좋겠어"): 공책을 열람으로 열고 그 문장을 펼친다
-                    Tiny(title: "공책에서 보기 →\u{FE0E}", size: 15) { onClose?(); router.open(.notebook(id: p.articleId, focus: p.sentenceId, browse: true)) }
+                    // 연필색 15로 두니 기사 제목에 묻혀 버튼인 줄 몰랐다(goni 2026-12-03 "있긴한데 잘 안보이네") → 빨간 펜 색·18 (웹 1ec8544)
+                    Tiny(title: "공책에서 보기 →\u{FE0E}", color: Theme.red, size: 18) { onClose?(); router.open(.notebook(id: p.articleId, focus: p.sentenceId, browse: true)) }
                 } else {
                     Text(p.phrase).font(Theme.hand(24)).fontWeight(.bold).foregroundStyle(Color(hex: 0x2A2412))
                     Text(p.meaning).font(Theme.hand(18)).foregroundStyle(Color(hex: 0x5B5440))
