@@ -281,7 +281,13 @@ struct DoneView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.desk, for: .navigationBar)
         .toolbar { ToolbarItem(placement: .principal) { Text(m.data?.title ?? "").font(Theme.hand(22)).lineLimit(1) } }
-        .task { await m.load() }
+        .task {
+            await m.load()
+            #if DEBUG
+            // 화면 확인용: LBN_REVIEWING=1 이면 6초 동안 "총평 쓰는 중" 상태로 둔다
+            if ProcessInfo.processInfo.environment["LBN_REVIEWING"] == "1" { m.reviewing = true; try? await Task.sleep(for: .seconds(6)); m.reviewing = false }
+            #endif
+        }
         .sheet(item: Binding(get: { phrasesSheet.map { PhraseRef(id: $0) } }, set: { phrasesSheet = $0?.id })) { r in
             PhrasesView(focusPhraseId: r.id, onClose: { phrasesSheet = nil }).environmentObject(router).keyboardDismissBar()
         }
@@ -293,8 +299,9 @@ struct DoneView: View {
         let review = d.sentences.filter { $0.attempt != nil && ($0.attempt!.grade == .C || $0.attempt!.grade == .D) }
         let remaining = d.sentences.filter { $0.attempt == nil }.count
         let score = ArticleDetail.score(of: d.sentences)
-        let latest = d.reviews.first
-        let older = Array(d.reviews.dropFirst())
+        // 새 총평을 쓰는 동안엔 지난 총평을 자리에 두지 않는다 (goni 2026-12-03 "지난 총평이 나와있어서 이미 총평이 나왔나 착각했어", 웹 1a5e985): 지난 것은 "이전 총평 k개 보기"로 내려가고 실패하면 돌아온다
+        let latest = m.reviewing ? nil : d.reviews.first
+        let older = m.reviewing ? d.reviews : Array(d.reviews.dropFirst())
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -334,7 +341,7 @@ struct DoneView: View {
                     Entry {
                         Text("총평").font(Theme.print(16)).italic().foregroundStyle(Theme.pencil).modifier(RuledText(uiFont: Theme.printUI(16), lh: Theme.lh))
                         if let latest { reviewBlock(latest) }
-                        else if m.reviewing { Text("선생님이 총평 쓰는 중… ✎\u{FE0E}").pencil() }
+                        else if m.reviewing { Text(d.reviews.isEmpty ? "선생님이 총평 쓰는 중… ✎\u{FE0E}" : "선생님이 \(d.reviews.count + 1)회차 총평 쓰는 중… ✎\u{FE0E}").pencil() }
                         else { Text(remaining > 0 ? "다 끝나면 총평이 나온다" : "총평 없음").pencil() }
                         if let e = m.reviewErr {
                             HStack(spacing: 10) {
@@ -355,7 +362,6 @@ struct DoneView: View {
                                     }
                                 }
                             }
-                            if m.reviewing, latest != nil { Text("다시 쓰는 중… ✎\u{FE0E}").font(Theme.hand(22)).foregroundStyle(Theme.pencil) }
                             if !older.isEmpty {
                                 Tiny(title: "이전 총평 \(older.count)개 \(m.showOld ? "접기" : "보기")") { m.showOld.toggle() }
                             }
