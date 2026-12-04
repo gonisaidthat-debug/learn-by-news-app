@@ -4,7 +4,23 @@ import SwiftUI
 @MainActor
 final class SessionModel: ObservableObject {
     static let shared = SessionModel()
-    @Published var start: Int64? = SessionStore.start
+    @Published var start: Int64? = SessionStore.start { didSet { restLoop() } }
+    /// 쉬는 시간(분, 서버 설정 session_gap_min, 기본 30)과 마지막 채점 시각 — GET /api/session-start로 받는다 (goni 2026-12-04 "쉰시간이 30분 이상이면 합치지 말고 이전걸 저장하고 새로 시작")
+    @Published var gapMin: Int = 30
+    @Published private(set) var lastAt: Int64?
+    private var restTask: Task<Void, Never>?
+    /// 공부 중이면 30초마다 쉰 시간을 확인한다
+    private func restLoop() {
+        restTask?.cancel(); restTask = nil
+        guard start != nil else { return }
+        restTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled else { return }
+                await self?.checkRest()
+            }
+        }
+    }
     @Published var sessions: [StudySession] = []
     @Published var msg: String?
     @Published var busy = false
@@ -65,21 +81,62 @@ final class SessionModel: ObservableObject {
     func loadStart() async {
         guard Connectivity.shared.isOnline else { start = SessionStore.start; return }
         do {
-            if let s = try await API.shared.sessionStart() { SessionStore.start = s.startedAt; start = s.startedAt }
-            else {
+            if let s = try await API.shared.sessionStart() {
+                SessionStore.start = s.startedAt; if start != s.startedAt { start = s.startedAt }
+                lastAt = s.lastAt; if let g = s.gapMin { gapMin = g }
+                await checkRest(s)
+            } else {
                 if SessionStore.start != nil { AppLog.shared.info("session", "server start is null; dropping local cache") }
-                SessionStore.start = nil; start = nil
+                SessionStore.start = nil; start = nil; lastAt = nil
             }
         } catch { start = SessionStore.start }
+    }
+    /// 쉬면 거기서 끊는다 (goni 2026-12-04, 웹 0c2dd12): (last_at ?? started_at) + gap_min분 ≤ now 면 — 채점이 있으면 "오늘 여기까지"와 같은 흐름으로 닫고
+    /// "N분 넘게 쉬어서 여기까지로 기록했다 · …", 채점이 없으면 시작점만 지우고 "N분 넘게 채점이 없어 공부 시작을 지웠다". 채점 중·총평 쓰는 중엔 안 건드린다.
+    /// 서버는 동기화된 채점만 아니 먼저 큐를 비우고 서버 시작점을 다시 읽는다(서버 가드가 시작점을 옮겼을 수 있다). 열 때·30초마다·앞으로 돌아올 때
+    func checkRest(_ known: SessionStartState? = nil) async {
+        guard Connectivity.shared.isOnline, start != nil, !busy, SyncManager.shared.grading == 0 else { return }
+        var s = known
+        if Cache.shared.pendingUnclaimed(kind: "attempt").count + Cache.shared.pendingUnclaimed(kind: "drill_answer").count > 0 {
+            await SyncManager.shared.flushAndWait(); s = nil   // 큐에 남은 채점이 있으면 쉰 게 아니다 → 보내고 다시 읽는다
+        }
+        if s == nil {
+            guard let fresh = try? await API.shared.sessionStart() else { return }
+            s = fresh; SessionStore.start = fresh.startedAt; if start != fresh.startedAt { start = fresh.startedAt }
+            lastAt = fresh.lastAt; if let g = fresh.gapMin { gapMin = g }
+        }
+        guard let s, start != nil, !busy else { return }
+        let gap = s.gapMin ?? gapMin
+        let now = s.now ?? Date().ms
+        guard (s.lastAt ?? s.startedAt) + Int64(gap) * 60_000 <= now else { return }
+        if s.lastAt != nil {
+            AppLog.shared.info("session", "rest exceeded; closing", ["gap": "\(gap)", "lastAt": "\(s.lastAt!)"])
+            await close(restMinutes: gap)
+        } else {
+            AppLog.shared.info("session", "rest exceeded without grading; dropping start", ["gap": "\(gap)"])
+            SessionStore.start = nil; start = nil; lastAt = nil
+            await SyncManager.shared.deleteSessionStart()
+            msg = "\(gap)분 넘게 채점이 없어 공부 시작을 지웠다"
+        }
+    }
+    /// 쉬는 시간 설정 바꾸기(분, 5~600). 서버에 하나
+    func setGap(_ minutes: Int) async -> String? {
+        do { let r = try await API.shared.putSettings(AppSettings(sessionGapMin: minutes)); if let g = r.sessionGapMin { gapMin = g }; return nil }
+        catch { return error.localizedDescription }
     }
     /// 서버가 PUT /api/session-start 를 거절(400)했을 때: 로컬 시작점을 지우고 이유를 보여준다
     func serverRejectedStart(_ reason: String) {
         SessionStore.start = nil; start = nil; msg = reason
         AppLog.shared.warn("session", "start rejected", ["error": reason])
     }
-    func close() async {
-        guard let start, !busy else { return }
+    func close(restMinutes: Int? = nil) async {
+        guard var start, !busy else { return }
         busy = true; msg = nil
+        // 서버 가드(2026-12-04)가 시작점을 옮겼을 수 있다: 옛 started_at으로 보내면 이미 기록된 세션이 duplicate로 온다 → 서버 시작점을 먼저 다시 읽는다
+        if Connectivity.shared.isOnline, let srv = try? await API.shared.sessionStart(), srv.startedAt != start {
+            AppLog.shared.info("session", "server start differs; using server's", ["local": "\(start)", "server": "\(srv.startedAt)"])
+            start = srv.startedAt; SessionStore.start = srv.startedAt; self.start = srv.startedAt
+        }
         // 직접 보내는 중인 채점은 세지 않는다(그건 곧 응답이 온다). 큐에서 기다리는 것만
         var queued = Cache.shared.pendingUnclaimed(kind: "attempt").count + Cache.shared.pendingUnclaimed(kind: "drill_answer").count
         if Connectivity.shared.isOnline, queued > 0 {
@@ -114,9 +171,20 @@ final class SessionModel: ObservableObject {
         guard let s else { busy = false; return }
         SessionStore.start = nil; self.start = nil
         await SyncManager.shared.deleteSessionStart()
-        msg = "기록했다 · \(s.line)" + (s.id.hasPrefix("local-") && queued > 0 ? " · 채점 대기 \(queued)개" : "")
+        msg = (restMinutes.map { "\($0)분 넘게 쉬어서 여기까지로 기록했다 · " } ?? "기록했다 · ") + s.line + (s.id.hasPrefix("local-") && queued > 0 ? " · 채점 대기 \(queued)개" : "")
         closed = s
-        sessions.insert(s, at: 0)
+        if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.insert(s, at: 0) }
+        // 이미 기록된 세션(duplicate)인데 총평이 아직 없으면 서버가 쓰는 중 → 다시 요청하지 않고 잠시 뒤 목록에서 읽는다(5초 간격 최대 8번)
+        if !s.id.hasPrefix("local-"), s.review == nil, s.reviewError == nil {
+            Task { [weak self] in
+                for _ in 0..<8 {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard let self, let list = try? await API.shared.sessions() else { return }
+                    self.sessions = list
+                    if let u = list.first(where: { $0.id == s.id }), u.review != nil { if self.closed?.id == s.id { self.closed = u }; return }
+                }
+            }
+        }
         AppLog.shared.info("session", "closed", ["id": s.id, "attempts": "\(s.attempts)", "drills": "\(s.drills ?? 0)"])
         busy = false
     }
@@ -158,7 +226,7 @@ struct StudyDot: View {
                         Button { model.msg = nil } label: { Text("×").font(.system(size: 16)).foregroundStyle(Theme.pencil).padding(.horizontal, 4) }
                             .buttonStyle(.plain).accessibilityLabel("닫기")
                     }
-                    if let c = model.closed, msg.hasPrefix("기록했다") {
+                    if let c = model.closed, msg.contains("기록했다") {
                         SessionReviewLines(session: c, size: 17, retrying: model.retrying) { Task { await model.retryReview(c) } }
                     }
                 }

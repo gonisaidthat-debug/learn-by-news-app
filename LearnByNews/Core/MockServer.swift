@@ -74,6 +74,8 @@ struct MockState {
     var masteryLog: [[String: Any]] = []   // phrase_mastery_log {id, phrase_id, action, note, attempt_id, sentence_id, created_at}
     // LBN_SESSION=1: 서버에도 시작점이 있는 상태(앱은 서버가 null이면 기기 캐시를 지우므로 둘이 맞아야 세션이 보인다)
     var sessionStart: Int64? = ProcessInfo.processInfo.environment["LBN_SESSION"] == "1" ? Date().ms - 600_000 : nil
+    var gapMin = 30   // 쉬는 시간 설정(분). LBN_RESTED=1: 시작 60분 전, 마지막 채점 40분 전으로 보고(쉰 시간 넘김 확인용)
+    var restedLastAt: Int64? = ProcessInfo.processInfo.environment["LBN_RESTED"] == "1" ? Date().ms - 2_400_000 : nil
     var highlights: [[String: Any]] = []
     var seq = 100
 
@@ -178,7 +180,7 @@ struct MockState {
     private func sents(of aid: String) -> [[String: Any]] { sentences.filter { $0["article_id"] as? String == aid }.sorted { ($0["idx"] as! Int) < ($1["idx"] as! Int) } }
 
     mutating func handle(method: String, path: String, query: String, body: [String: Any]) -> (Int, Any) {
-        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks"]
+        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks"]
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
@@ -573,7 +575,17 @@ struct MockState {
         case "DELETE /api/articles/:id/pass":
             passes[id] = nil; return (200, ["ok": true])
         case "GET /api/session-start":
-            return (200, sessionStart.map { ["started_at": $0] as [String: Any] } ?? NSNull())
+            // 2026-12-04: last_at(시작 뒤 마지막 채점, 없으면 null)·gap_min·now
+            if ProcessInfo.processInfo.environment["LBN_RESTED"] == "1", sessionStart == nil { sessionStart = Date().ms - 3_600_000 }
+            guard let st = sessionStart else { return (200, NSNull()) }
+            let graded = sentences.compactMap { ($0["attempt"] as? [String: Any])?["created_at"] as? Int64 }.filter { $0 >= st }
+            let lastAt: Any = restedLastAt ?? graded.max() ?? NSNull()
+            return (200, ["started_at": st, "last_at": lastAt, "gap_min": gapMin, "now": Date().ms])
+        case "GET /api/settings":
+            return (200, ["session_gap_min": gapMin])
+        case "PUT /api/settings":
+            guard let g = body["session_gap_min"] as? Int, (5...600).contains(g) else { return (400, ["error": "쉬는 시간은 5~600분"]) }
+            gapMin = g; return (200, ["ok": true, "session_gap_min": g])
         case "PUT /api/session-start":
             let t = (body["started_at"] as? NSNumber)?.int64Value ?? 0
             if let last = sessions.compactMap({ ($0["started_at"] as? NSNumber)?.int64Value }).max(), t <= last {

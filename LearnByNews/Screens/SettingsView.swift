@@ -12,6 +12,9 @@ struct SettingsView: View {
     @State private var busy = false
     @State private var showLogs = false
     @State private var confirmClear = false
+    @ObservedObject private var session = SessionModel.shared
+    @State private var gapText = ""
+    @State private var gapMsg: String?
 
     var body: some View {
         NavigationStack {
@@ -49,6 +52,23 @@ struct SettingsView: View {
                     if let msg { Text(msg).font(.footnote).foregroundStyle(Theme.muted) }
                 }
                 Section {
+                    // 쉬는 시간 (goni 2026-12-04 "쉰시간 시간 길이 설정은 설정 탭 하나 만들어서"): 15·30·45·60 원탭 + 직접 입력(분). 서버에 하나라 기기 공통
+                    HStack(spacing: 10) {
+                        Text("쉬는 시간")
+                        Spacer(minLength: 0)
+                        ForEach([15, 30, 45, 60], id: \.self) { m in
+                            Tiny(title: "\(m)", color: session.gapMin == m ? Theme.red : Theme.pencil, size: 19) { gapText = ""; Task { gapMsg = await session.setGap(m) } }
+                                .overlay(alignment: .bottom) { if session.gapMin == m { Rectangle().fill(Theme.red).frame(height: 2) } }
+                        }
+                        TextField("직접", text: $gapText).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 52)
+                            .onSubmit { if let m = Int(gapText) { Task { gapMsg = await session.setGap(m) } } }
+                        Text("분").foregroundStyle(Theme.muted)
+                    }
+                    if let gapMsg { Text(gapMsg).foregroundStyle(Theme.red) }
+                } header: { Text("공부") } footer: {
+                    Text("마지막 채점 뒤로 \(session.gapMin)분 넘게 쉬면 그 회차는 마지막 채점까지로 기록되고 끝난다(채점이 없으면 공부 시작만 지운다). 다시 하려면 공부 시작 ▶. 값은 서버에 하나라 기기 공통(5~600분).")
+                }
+                Section {
                     Toggle(isOn: Binding(get: { auth.biometricEnabled }, set: { auth.biometricEnabled = $0 })) {
                         Label("\(AuthModel.biometricName)로 잠금", systemImage: "faceid").foregroundStyle(Theme.ink)
                     }
@@ -62,6 +82,7 @@ struct SettingsView: View {
                     Text("Learn by News \(AppLog.appVersion) · \(AppLog.deviceName)\n서버 \(API.base.host ?? "")")
                 }
             }
+            .task { if let st = try? await API.shared.settings(), let g = st.sessionGapMin { session.gapMin = g } }   // 쉬는 시간 설정 읽기 (2026-12-04)
             .scrollContentBackground(.hidden)
             .background(Theme.desk.ignoresSafeArea())
             .navigationTitle("설정")

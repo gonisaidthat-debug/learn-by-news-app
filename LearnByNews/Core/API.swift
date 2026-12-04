@@ -228,6 +228,9 @@ final class API {
     /// 응답은 `{started_at}` (서버는 처음부터 이 형식. 앱·모의 서버가 `{ok}`로 잘못 맞춰져 있어 디코드 실패가 났고, c012d1c부터 그 실패를 거절로 오인해 시작점을 지웠다, 2026-11-15 수정)
     func putSessionStart(_ startedAt: Int64) async throws { let _: SessionStartState = try await send("PUT", "/api/session-start", body: SessionStartState(startedAt: startedAt)) }
     func deleteSessionStart() async throws { let _: OK = try await send("DELETE", "/api/session-start") }
+    /// 쉬는 시간 설정(2026-12-04): GET → {session_gap_min}, PUT {session_gap_min}(5~600 정수 아니면 400)
+    func settings() async throws -> AppSettings { try await send("GET", "/api/settings") }
+    func putSettings(_ s: AppSettings) async throws -> AppSettings { try await send("PUT", "/api/settings", body: s) }
 
     // MARK: 응용
     struct DrillNextBody: Encodable { var phraseId: String? }

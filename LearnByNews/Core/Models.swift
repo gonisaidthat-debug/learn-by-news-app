@@ -504,7 +504,10 @@ extension JSONEncoder {
 /// 서버에 저장된 다시 쓰기 진행 (GET /api/articles/:id/pass)
 struct PassState: Codable, Hashable { var done: [String]; var updatedAt: Int64? }
 /// 서버에 저장된 공부 세션 시작점 (GET /api/session-start)
-struct SessionStartState: Codable, Hashable { var startedAt: Int64 }
+/// 서버 시작점(GET /api/session-start). 2026-12-04 쉬는 시간: last_at(마지막 채점 시각, 없으면 null)·gap_min(설정, 기본 30)·now(서버 시각). PUT 본문은 started_at만
+struct SessionStartState: Codable, Hashable { var startedAt: Int64; var lastAt: Int64? = nil; var gapMin: Int? = nil; var now: Int64? = nil }
+/// GET/PUT /api/settings (2026-12-04): 쉬는 시간(분, 5~600). 서버에 하나라 기기 공통
+struct AppSettings: Codable, Hashable { var sessionGapMin: Int? }
 
 // MARK: - 책갈피 (서버에 하나)
 

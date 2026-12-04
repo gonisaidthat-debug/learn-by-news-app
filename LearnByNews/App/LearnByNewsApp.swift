@@ -31,7 +31,7 @@ struct LearnByNewsApp: App {
                     case .background: AppLog.shared.markClean(); auth.didEnterBackground()
                     case .active:
                         AppLog.shared.markDirty(); auth.willEnterForeground(); RootView.applyMacWindowSize()
-                        if auth.state == .loggedIn { Task { await SyncManager.shared.autoSync() } }
+                        if auth.state == .loggedIn { Task { await SyncManager.shared.autoSync(); await SessionModel.shared.loadStart() } }   // 쉰 시간 판정도 (2026-12-04)
                     default: break
                     }
                 }
