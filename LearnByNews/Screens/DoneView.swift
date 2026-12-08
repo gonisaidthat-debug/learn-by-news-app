@@ -134,6 +134,12 @@ final class DoneModel: ObservableObject {
             data = d
         } catch { data = d; err = error.localizedDescription }
     }
+    /// 글자 단추 "붙여 둠 ✓"으로 떼기 (2026-12-08, 공책과 같음)
+    func unpinPhrase(_ p: Phrase) async {
+        guard var d = data else { return }
+        do { try await SyncManager.shared.deletePhrase(id: p.id); d.phrases.removeAll { $0.id == p.id }; data = d; AppLog.shared.info("done", "phrase unpinned", ["id": p.id]) }
+        catch { AppLog.shared.warn("done", "unpin failed: \(error.localizedDescription)") }
+    }
     func togglePhrase(_ sid: String, _ e: Expression) async {
         guard var d = data else { return }
         do {
@@ -395,6 +401,7 @@ struct DoneView: View {
                                 onToggleRef: { m.refOpen[s.id] = !(m.refOpen[s.id] ?? true) },
                                 savedPhrases: d.phrases.filter { $0.sentenceId == s.id },
                                 onTogglePhrase: { e in Task { await m.togglePhrase(s.id, e) } },
+                                onUnpinPhrase: { p in Task { await m.unpinPhrase(p) } },
                                 bookmarked: m.bookmark?.sentenceId == s.id,
                                 reviewTimes: d.reviews.map(\.createdAt),
                                 onBookmark: { Task { await m.toggleBookmark(s.id) } },

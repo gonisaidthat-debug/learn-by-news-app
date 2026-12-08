@@ -569,6 +569,15 @@ final class NotebookModel: ObservableObject {
             data = d
         } catch { data = d; err = error.localizedDescription }
     }
+    /// 글자 단추 "붙여 둠 ✓"으로 떼기 (goni 2026-12-08): 표현장 ×와 같은 DELETE 경로(오프라인이면 그 큐). 별·메모·엮기·습득 기록도 같이, 응용 기록은 남는다
+    func unpinPhrase(_ p: Phrase) async {
+        guard var d = data else { return }
+        do {
+            try await SyncManager.shared.deletePhrase(id: p.id)
+            d.phrases.removeAll { $0.id == p.id }; data = d
+            AppLog.shared.info("notebook", "phrase unpinned", ["id": p.id, "phrase": p.phrase])
+        } catch { err = error.localizedDescription }
+    }
     func togglePhrase(_ sid: String, _ e: Expression) async {
         guard var d = data else { return }
         do {
@@ -837,6 +846,8 @@ struct NotebookView: View {
             if let v = ProcessInfo.processInfo.environment["LBN_AUTOSPLIT"] { let p = v.split(separator: ":").map(String.init); if p.count == 2, let at = Int(p[1]) { m.splitting = p[0]; try? await Task.sleep(for: .seconds(2)); await m.split(p[0], at: at) } }
             // 화면 확인용: LBN_FIND=<말> 이면 찾기 칸을 열고 그 말로 한 번 이동한다
             if let q = ProcessInfo.processInfo.environment["LBN_FIND"], let d = m.data { findOpen = true; findText = q; try? await Task.sleep(for: .seconds(3)); let total = d.sentences.count; findStep(findHits(d, upto: m.browse ? total : (m.frontIdx ?? total)), +1) }
+            // 화면 확인용: LBN_AUTOUNPIN=<문장 id> 이면 그 문장의 첫 붙은 표현을 뗀다("붙여 둠 ✓" 바로 떼기 확인용)
+            if let sid = ProcessInfo.processInfo.environment["LBN_AUTOUNPIN"], let p = m.data?.phrases.first(where: { $0.sentenceId == sid }) { try? await Task.sleep(for: .seconds(1)); await m.unpinPhrase(p) }
             // 화면 확인용: LBN_AUTOPIN=<문장 id> 이면 그 문장의 첫 지적 표현을 표현장에 붙인다("붙여 둠 ✓"·"써 보기" 확인용)
             if let sid = ProcessInfo.processInfo.environment["LBN_AUTOPIN"], let i = m.data?.sentences.first(where: { $0.id == sid })?.attempt?.feedback.issues.first {
                 await m.togglePhrase(sid, Expression(phrase: i.source.trimmingCharacters(in: .whitespacesAndNewlines), meaning: i.meaning))
@@ -1064,6 +1075,7 @@ struct NotebookView: View {
                 onToggleRef: { m.refOpen[x.id] = !(m.refOpen[x.id] ?? true) },
                 savedPhrases: d.phrases.filter { $0.sentenceId == x.id },
                 onTogglePhrase: { e in Task { await m.togglePhrase(x.id, e) } },
+                onUnpinPhrase: { p in Task { await m.unpinPhrase(p) } },
                 onRemove: m.browse ? nil : { toRemove = x },
                 onRedo: m.browse ? nil : { m.startRedo(x); focused = true },
                 onVoid: m.browse || x.attempt?.id == nil ? nil : { Task { await m.voidAttempt(x) } },
