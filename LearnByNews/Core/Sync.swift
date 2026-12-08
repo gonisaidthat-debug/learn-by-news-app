@@ -573,6 +573,15 @@ final class SyncManager: ObservableObject {
         guard Connectivity.shared.isOnline, !id.hasPrefix("local-") else { throw APIError.network("연결되면 메모를 남길 수 있다") }
         return try await API.shared.setSessionMemo(id, memo: memo)
     }
+    /// 응용 문답(2026-12-08): 온라인에서만(답을 바로 봐야 한다, 큐 없음)
+    func askDrill(id: String, question: String) async throws -> DrillQA {
+        guard Connectivity.shared.isOnline else { throw APIError.network("연결되면 물어볼 수 있다") }
+        return try await API.shared.askDrill(id, question: question)
+    }
+    func deleteDrillQA(id: String, qid: String) async throws {
+        guard Connectivity.shared.isOnline else { throw APIError.network("연결되면 지울 수 있다") }
+        try await API.shared.deleteDrillQA(id, qid: qid)
+    }
     func deleteSentenceQA(sentenceId: String, qid: String) async throws {
         guard Connectivity.shared.isOnline else { throw APIError.network("연결되면 지울 수 있다") }
         try await API.shared.deleteSentenceQA(sentenceId, qid: qid)

@@ -239,6 +239,9 @@ final class API {
     /// answeredAt: 오프라인에서 쓴 시각(ms). 큐 재생 때 보낸다
     func answerDrill(_ id: String, answer: String, answeredAt: Int64? = nil) async throws -> Drill { try await send("POST", "/api/drills/\(id)/answer", body: DrillAnswerBody(answer: answer, answeredAt: answeredAt)) }
     func deleteDrill(_ id: String) async throws { let _: OK = try await send("DELETE", "/api/drills/\(id)") }
+    /// 응용 결과에 바로 물어보기(2026-12-08): Claude 호출 1(하루 상한). 안 푼 문제 400, 없는 응용 404, 상한 429
+    func askDrill(_ id: String, question: String) async throws -> DrillQA { try await send("POST", "/api/drills/\(id)/qa", body: QuestionBody(question: question)) }
+    func deleteDrillQA(_ id: String, qid: String) async throws { let _: OK = try await send("DELETE", "/api/drills/\(id)/qa/\(qid)") }
     func drills(days: Int = 30) async throws -> [Drill] { try await send("GET", "/api/drills?days=\(days)") }
     /// 그 표현으로 한 응용만(답한 것, 최신순 50개). 써 보기 상자의 "지난 시도" — 1년치 전체를 받아 거르지 않는다 (2026-11-23)
     func drills(phrase: String) async throws -> [Drill] { try await send("GET", "/api/drills?phrase=\(phrase.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")") }

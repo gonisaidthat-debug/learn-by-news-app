@@ -276,6 +276,7 @@ struct DrillsView: View {
                     }
                     if !fb.reference.isEmpty { DrillRefLine(fb: fb) }
                     if !fb.note.isEmpty { Text(fb.note).pencil() }
+                    DrillQAView(drillId: d.id, qa: d.qa ?? [], size: 20) { m.current?.qa = $0 }   // 이 문장에 대해 바로 물어보기 (2026-12-08)
                 }
             }
             VStack(alignment: .leading, spacing: 6) {

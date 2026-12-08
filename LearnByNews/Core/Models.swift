@@ -686,7 +686,7 @@ struct Drill: Codable, Identifiable, Hashable {
     init(id: String, phraseId: String?, phrase: String, meaning: String, korean: String, createdAt: Int64, kind: String? = nil, sentenceId: String? = nil, answer: String? = nil, grade: Grade? = nil, feedback: DrillFeedback? = nil, answeredAt: Int64? = nil, reference: String? = nil) {
         self.id = id; self.phraseId = phraseId; self.phrase = phrase; self.meaning = meaning; self.korean = korean; self.createdAt = createdAt; self.kind = kind; self.sentenceId = sentenceId; self.answer = answer; self.grade = grade; self.feedback = feedback; self.answeredAt = answeredAt; self.reference = reference
     }
-    enum CodingKeys: String, CodingKey { case id, phraseId, phrase, meaning, korean, createdAt, kind, sentenceId, answer, grade, feedback, answeredAt, reference }
+    enum CodingKeys: String, CodingKey { case id, phraseId, phrase, meaning, korean, createdAt, kind, sentenceId, answer, grade, feedback, answeredAt, reference, qa }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -702,13 +702,19 @@ struct Drill: Codable, Identifiable, Hashable {
         feedback = try? c.decodeIfPresent(DrillFeedback.self, forKey: .feedback)
         answeredAt = try c.decodeIfPresent(Int64.self, forKey: .answeredAt)
         reference = try c.decodeIfPresent(String.self, forKey: .reference)
+        qa = try? c.decodeIfPresent([DrillQA].self, forKey: .qa)
     }
     var answer: String?
     var grade: Grade?
     var feedback: DrillFeedback?
     var answeredAt: Int64?
     var reference: String?
+    /// 응용 결과에 바로 물어본 문답(2026-12-08, 오래된 순). 새 채점은 빈 배열, 옛 응답엔 없음
+    var qa: [DrillQA]?
 }
+
+/// 응용 문답 (POST /api/drills/:id/qa). answer는 글(줄바꿈 유지, **굵게**만 해석)
+struct DrillQA: Codable, Identifiable, Hashable { var id: String; var question: String; var answer: String; var createdAt: Int64? }
 
 // MARK: - 오프라인 내보내기 (GET /api/export)
 

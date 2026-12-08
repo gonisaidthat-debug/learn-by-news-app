@@ -650,6 +650,20 @@ struct MockState {
                                      "reference": ref, "reference_ko": "(모의) 참고 영문의 한국어 뜻", "note": used ? "표현은 잘 썼다." : "표현을 꼭 넣어 보자."] as [String: Any]
             drills[i]["reference"] = ref
             return (200, drills[i])
+        case "POST /api/drills/:id/qa":
+            // 응용 결과에 바로 물어보기(2026-12-08): 안 푼 문제 400, 없는 응용 404
+            guard let i = drills.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 응용"]) }
+            guard !(drills[i]["feedback"] is NSNull), drills[i]["answer"] != nil else { return (400, ["error": "아직 채점되지 않았다"]) }
+            let q = (body["question"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !q.isEmpty else { return (400, ["error": "질문을 입력하세요"]) }
+            let row: [String: Any] = ["id": nextId("dq"), "question": q, "answer": "(모의) \(q)\n이 문장은 **자연스럽다**. 다만 의도를 드러내려면 deliberately를 앞에 둘 수 있다.", "created_at": Date().ms]
+            var qa = (drills[i]["qa"] as? [[String: Any]]) ?? []; qa.append(row); drills[i]["qa"] = qa
+            return (200, row)
+        case "DELETE /api/drills/:id/qa/:id":
+            let qid = parts.last ?? ""
+            guard let i = drills.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 응용"]) }
+            drills[i]["qa"] = ((drills[i]["qa"] as? [[String: Any]]) ?? []).filter { $0["id"] as? String != qid }
+            return (200, ["ok": true])
         case "DELETE /api/drills/:id":
             drills.removeAll { $0["id"] as? String == id }; return (200, ["ok": true])
         case "DELETE /api/drills/:id/grading":

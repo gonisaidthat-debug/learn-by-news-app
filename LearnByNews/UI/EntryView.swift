@@ -747,6 +747,66 @@ struct SpeakButton: View {
 }
 
 /// 작은 🔊 아이콘 토글 (포스트잇·형광펜 메모·빨간 펜 지적·표현장): 읽는 중이면 빨간 ■
+/// 응용 결과에 바로 물어보기 (goni 2026-12-08 "작문하다 보면 궁금한 게 생겨서 따로 묻는데 이런 게 여기 내부에서", 웹 a652c93):
+/// 채점된 응용 결과 바로 아래 점선 밑에 문답(Q 파란 펜 · 답 연필, Q 옆 ×로 하나씩) + 질문 칸 한 줄. 온라인에서만(큐 없음), 실패하면 빨간 이유만. 밑줄 긋기 없음
+struct DrillQAView: View {
+    var drillId: String
+    var qa: [DrillQA]
+    var size: CGFloat = 19
+    var onUpdate: ([DrillQA]) -> Void
+    @ObservedObject private var net = Connectivity.shared
+    @State private var question = ""
+    @State private var asking = false
+    @State private var err: String?
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(qa) { x in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("Q. \(x.question)").font(Theme.hand(size)).foregroundStyle(Theme.blueInk).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Tiny(title: "×", size: 18) { Task { await remove(x.id) } }.help("이 문답 지우기")
+                    }
+                    QAAnswerView(answer: x.answer.replacingOccurrences(of: "\n\\s*\n", with: "\n", options: .regularExpression), marks: [], onSet: nil)
+                }
+            }
+            if net.isOnline {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    TextField("이 문장에 대해 물어볼 것 (Enter)", text: $question, axis: .vertical).font(Theme.hand(size + 1)).foregroundStyle(Theme.blueInk).tint(Theme.blueInk)
+                        .focused($focused).submitLabel(.send).autocorrectionDisabled().disabled(asking)
+                        .onSubmit { Task { await ask() } }
+                    if asking { Text("답 쓰는 중… ✎\u{FE0E}").font(Theme.hand(size - 1)).foregroundStyle(Theme.placeholder) }
+                    else if !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Tiny(title: "묻기", size: 18) { Task { await ask() } } }
+                }
+            } else {
+                Text("연결되면 물어볼 수 있다").font(Theme.hand(size - 1)).foregroundStyle(Theme.placeholder)
+            }
+            if let err { Text(err).font(Theme.hand(size - 1)).foregroundStyle(Theme.red) }
+        }
+        .padding(.top, 6)
+        .overlay(alignment: .top) { Line().stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Theme.pencil.opacity(0.5)).frame(height: 1) }
+        .task {
+            #if DEBUG
+            // 화면 확인용: LBN_AUTODRILLASK=<질문> 이면 결과가 나오자마자 그 질문을 보낸다
+            if let q = ProcessInfo.processInfo.environment["LBN_AUTODRILLASK"], qa.isEmpty, !asking { question = q; await ask() }
+            #endif
+        }
+    }
+    private func ask() async {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !asking else { return }
+        asking = true; err = nil
+        do { let r = try await SyncManager.shared.askDrill(id: drillId, question: q); onUpdate(qa + [r]); question = "" }
+        catch { err = error.localizedDescription }   // 실패하면 질문은 칸에 남는다
+        asking = false
+    }
+    private func remove(_ qid: String) async {
+        do { try await SyncManager.shared.deleteDrillQA(id: drillId, qid: qid); onUpdate(qa.filter { $0.id != qid }) }
+        catch { err = error.localizedDescription }
+    }
+}
+
 /// 영어 문장 끝에 작은 🔊를 글자처럼 이어 붙인 줄(줄이 바뀌어도 마지막 글자 뒤에; 버튼을 따로 두면 줄바꿈 때 아래로 떨어진다).
 /// 줄을 누르면 기기 음성으로 읽고(원문·포스트잇과 같은 TapePlayer.toggleOnce), 읽는 중엔 빨간 ■. lead("참고 ")·tail(" — 뜻")은 읽지 않는다
 struct SpokenLine: View {
@@ -931,6 +991,7 @@ struct TryBox: View {
                 }
                 if !fb.reference.isEmpty { DrillRefLine(fb: fb, size: 21) }
                 if !fb.note.isEmpty { Text(fb.note).pencil(size: 21) }
+                DrillQAView(drillId: r.id, qa: r.qa ?? [], size: 19) { result?.qa = $0 }   // 이 문장에 대해 바로 물어보기 (2026-12-08)
             } else if queued {
                 HStack(spacing: 10) { Stamp(kind: .waiting, small: true); Text(answer).koLine() }
                 Text("연결되면 채점").pencil(size: 20)
@@ -971,6 +1032,7 @@ struct TryBox: View {
                                 }
                                 if !fb.reference.isEmpty { DrillRefLine(fb: fb, size: 20) }
                                 if !fb.note.isEmpty { Text(fb.note).pencil(size: 20) }
+                                DrillQAView(drillId: d.id, qa: d.qa ?? [], size: 18) { new in if let i = past.firstIndex(where: { $0.id == d.id }) { past[i].qa = new } }
                             }
                             .padding(.leading, 32).padding(.bottom, 4)
                         } else if isOpen {
