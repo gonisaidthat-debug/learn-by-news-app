@@ -163,9 +163,11 @@ struct LogArticleSection: View {
         let rk = key + "-" + r.sentenceId
         let isOpen = open.contains(rk)
         return VStack(alignment: .leading, spacing: 0) {
+            // 사슬이 길면(5개 이상) 폰 폭에서 원문이 밀려나므로 사슬을 아랫줄로 (2026-12-07)
+            let longChain = r.chain.count > Self.inlineChainMax
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(r.idx + 1)").font(Theme.hand(17)).foregroundStyle(Theme.pencil).frame(minWidth: 22, alignment: .trailing)
-                chain(r.chain.map(\.grade))
+                if !longChain { chain(r.chain.map(\.grade)) }
                 if r.dir != .once { Text(LogRuns.mark(r.dir)).font(Theme.hand(20)).fontWeight(.bold).foregroundStyle(LogRuns.color(r.dir)) }
                 Button { router.open(.notebook(id: group.id, focus: r.sentenceId, browse: true)) } label: {
                     Text(r.text).font(Theme.print(15)).foregroundStyle(Theme.ink).lineLimit(1)
@@ -173,6 +175,7 @@ struct LogArticleSection: View {
                 Spacer(minLength: 0)
             }
             .frame(height: Theme.lh)
+            if longChain { chain(r.chain.map(\.grade)).padding(.leading, 30).frame(height: Theme.lh) }
             if let t = r.last?.translation, !t.isEmpty {
                 Text(t).font(Theme.hand(20)).foregroundStyle(Theme.blueInk).lineLimit(1).padding(.leading, 30).frame(height: Theme.lh)
             }
@@ -197,13 +200,16 @@ struct LogArticleSection: View {
         let dk = key + "-p-" + phrase
         let isOpen = open.contains(dk)
         return VStack(alignment: .leading, spacing: 0) {
+            let grades = items.compactMap(\.grade)
+            let longChain = grades.count > Self.inlineChainMax
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                chain(items.compactMap(\.grade))
+                if !longChain { chain(grades) }
                 Text(phrase).font(Theme.hand(18)).foregroundStyle(Theme.ink).lineLimit(1).layoutPriority(1)
                 if let a = items.last?.answer, !a.isEmpty { Text(a).font(Theme.hand(18)).foregroundStyle(Theme.blueInk).lineLimit(1) }
                 Spacer(minLength: 0)
             }
             .frame(height: Theme.lh)
+            if longChain { chain(grades).padding(.leading, 12).frame(height: Theme.lh) }   // 긴 사슬은 아랫줄 (표현·답이 밀리지 않게)
             if isOpen {
                 ForEach(items) { x in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -220,11 +226,16 @@ struct LogArticleSection: View {
         .onTapGesture { toggle(dk) }
     }
 
-    /// 도장 사슬 "B → A"
+    /// 사슬이 이 수를 넘으면 글 옆이 아니라 아랫줄에 그린다 (폰 폭: 도장 22 + 화살표로 5개면 글이 밀린다)
+    static let inlineChainMax = 4
+    /// 도장 사슬 "B → A". 8개를 넘으면 앞은 "앞 n번 ⋯"으로 접고 최근 8개만 (goni 2026-12-07 "이거 좀 깨지는거 같은데" — 응용 21번 사슬이 표현·답을 밀어냈다, 웹 23d4a7d). 전부는 줄을 눌러 펼친 목록에서
     private func chain(_ grades: [Grade]) -> some View {
-        HStack(spacing: 3) {
-            ForEach(Array(grades.enumerated()), id: \.offset) { i, g in
-                if i > 0 { Text("→").font(.system(size: 12)).foregroundStyle(Theme.pencil) }
+        let cap = 8
+        let shown = grades.count > cap ? Array(grades.suffix(cap)) : grades
+        return HStack(spacing: 3) {
+            if grades.count > cap { Text("앞 \(grades.count - cap)번 ⋯").font(Theme.hand(15)).foregroundStyle(Theme.pencil).fixedSize() }
+            ForEach(Array(shown.enumerated()), id: \.offset) { i, g in
+                if i > 0 || grades.count > cap { Text("→").font(.system(size: 12)).foregroundStyle(Theme.pencil) }
                 Stamp(kind: .grade(g), small: true).scaleEffect(0.8).frame(width: 22, height: 22)
             }
         }

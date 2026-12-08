@@ -134,6 +134,17 @@ struct MockState {
                    "answer": "The Fed decided to hold rates steady this month.", "grade": "A", "answered_at": now - 7_200_000,
                    "feedback": ["grade": "A", "used_expression": true, "issues": [], "reference": "The Fed held rates steady this month.", "reference_ko": "연준은 이번 달 금리를 동결했다.", "note": "자연스럽다."] as [String: Any],
                    "reference": "The Fed held rates steady this month."]]
+        // LBN_LONGCHAIN=1: 같은 표현을 20번 더 응용한 기록 (기록 탭 도장 사슬 8개 상한 확인용)
+        if ProcessInfo.processInfo.environment["LBN_LONGCHAIN"] == "1" {
+            let gs = ["A", "B", "C", "A", "B"]
+            for i in 1...20 {
+                let g = gs[i % gs.count], at = now - 7_200_000 + Int64(i) * 120_000
+                drills.append(["id": "dl\(i)", "phrase_id": "p1", "phrase": "hold rates steady", "meaning": "금리를 동결하다", "korean": "", "kind": "free", "sentence_id": "s1", "created_at": at,
+                               "answer": "They decided to hold rates steady again (\(i)).", "grade": g, "answered_at": at,
+                               "feedback": ["grade": g, "used_expression": true, "issues": [], "reference": "They held rates steady again.", "reference_ko": "그들은 다시 금리를 동결했다.", "note": "(모의)"] as [String: Any],
+                               "reference": "They held rates steady again."])
+            }
+        }
         links = [["id": "l1", "from_kind": "highlight", "from_highlight": "h2", "to_kind": "highlight", "to_id": "h1", "created_at": now - 500_000],
                  ["id": "l2", "from_kind": "phrase", "from_highlight": "p1", "to_kind": "phrase", "to_id": "p2", "created_at": now - 400_000]]   // 표현 p1에서 표현 p2로 엮음 (2026-11-18)
         highlights = [["id": "h2", "sentence_id": "s7", "article_id": "a2", "start_word": 1, "end_word": 1, "span": "will", "answer": ["meaning": "", "why": "", "similar": ""], "note": "조동사 — hold와 비교", "created_at": now - 600_000],
