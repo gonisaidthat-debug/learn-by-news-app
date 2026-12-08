@@ -769,17 +769,24 @@ struct QAThreadView: View {
     @State private var question = ""
     @State private var asking = false
     @State private var err: String?
+    @State private var folded = QAFold.load()     // 접어 둔 문답 id (이 기기에만, goni 2026-12-08 "이거 접었다 폈다 할 수 있게 해줘", 웹 24c1af3)
     @FocusState private var focused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(qa) { x in
+                let open = !folded.contains(x.id)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Q. \(x.question)").font(Theme.hand(size)).foregroundStyle(Theme.blueInk).fixedSize(horizontal: false, vertical: true)
+                        // Q 줄을 누르면 답이 접힌다(Q 한 줄만 남음). 펼침 "▾" / 접힘 "▸ 답 보기". ×는 따로
+                        Button { folded = QAFold.toggle(x.id, in: folded) } label: {
+                            (Text("Q. \(x.question) ").foregroundColor(Theme.blueInk) + Text(open ? "▾" : "▸ 답 보기").foregroundColor(Theme.placeholder))
+                                .font(Theme.hand(size)).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain).help(open ? "누르면 답을 접는다" : "누르면 답을 편다")
                         Spacer(minLength: 0)
                         Tiny(title: "×", size: 18) { Task { await remove(x.id) } }.help("이 문답 지우기")
                     }
-                    QAAnswerView(answer: x.answer.replacingOccurrences(of: "\n\\s*\n", with: "\n", options: .regularExpression), marks: [], onSet: nil)
+                    if open { QAAnswerView(answer: x.answer.replacingOccurrences(of: "\n\\s*\n", with: "\n", options: .regularExpression), marks: [], onSet: nil) }
                 }
             }
             if showInput {
@@ -809,7 +816,7 @@ struct QAThreadView: View {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !asking else { return }
         asking = true; err = nil
-        do { let r = try await ask(q); onUpdate(qa + [r]); question = "" }
+        do { let r = try await ask(q); folded = QAFold.unfold(r.id, in: folded); onUpdate(qa + [r]); question = "" }   // 새 답은 펼친 채
         catch { err = error.localizedDescription }   // 실패하면 질문은 칸에 남는다
         asking = false
     }
@@ -817,6 +824,26 @@ struct QAThreadView: View {
         do { try await delete(qid); onUpdate(qa.filter { $0.id != qid }) }
         catch { err = error.localizedDescription }
     }
+}
+
+/// 접어 둔 문답 id — 이 기기에만(UserDefaults, 최근 300개), 서버엔 안 보낸다. 구조 분석 상자 문답은 해당 없음
+enum QAFold {
+    static let key = "lbn_qa_folded"
+    static func load() -> [String] {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LBN_QAFOLD"] != nil { return ["__all__"] }   // 화면 확인용: 모두 접힌 채 시작
+        #endif
+        return UserDefaults.standard.stringArray(forKey: key) ?? []
+    }
+    static func toggle(_ id: String, in list: [String]) -> [String] { list.contains(id) ? unfold(id, in: list) : save(list + [id]) }
+    static func unfold(_ id: String, in list: [String]) -> [String] { save(list.filter { $0 != id }) }
+    @discardableResult private static func save(_ list: [String]) -> [String] {
+        let l = Array(list.suffix(300)); UserDefaults.standard.set(l.filter { $0 != "__all__" }, forKey: key); return l
+    }
+}
+extension Array where Element == String {
+    /// QAFold: "__all__"(DEBUG)면 전부 접힘으로
+    fileprivate func contains(_ id: String) -> Bool { firstIndex(of: id) != nil || firstIndex(of: "__all__") != nil }
 }
 
 /// 응용 결과에 바로 물어보기: QAThreadView + 응용 문답 API
