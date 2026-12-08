@@ -240,6 +240,9 @@ final class API {
     func answerDrill(_ id: String, answer: String, answeredAt: Int64? = nil) async throws -> Drill { try await send("POST", "/api/drills/\(id)/answer", body: DrillAnswerBody(answer: answer, answeredAt: answeredAt)) }
     func deleteDrill(_ id: String) async throws { let _: OK = try await send("DELETE", "/api/drills/\(id)") }
     /// 응용 결과에 바로 물어보기(2026-12-08): Claude 호출 1(하루 상한). 안 푼 문제 400, 없는 응용 404, 상한 429
+    /// 형광펜 설명에 물어보기(2026-12-08): 맥락(구절·설명·메모·문장·번역·이전 문답)은 서버가 모은다. 빈 질문 400, 없는 형광펜 404, 상한 429
+    func askHighlight(_ id: String, question: String) async throws -> DrillQA { try await send("POST", "/api/highlights/\(id)/qa", body: QuestionBody(question: question)) }
+    func deleteHighlightQA(_ id: String, qid: String) async throws { let _: OK = try await send("DELETE", "/api/highlights/\(id)/qa/\(qid)") }
     func askDrill(_ id: String, question: String) async throws -> DrillQA { try await send("POST", "/api/drills/\(id)/qa", body: QuestionBody(question: question)) }
     func deleteDrillQA(_ id: String, qid: String) async throws { let _: OK = try await send("DELETE", "/api/drills/\(id)/qa/\(qid)") }
     func drills(days: Int = 30) async throws -> [Drill] { try await send("GET", "/api/drills?days=\(days)") }

@@ -156,6 +156,10 @@ struct EntryView: View {
     /// 내 메모: 새로 (start, end, span, note) / 기존 형광펜에 (highlight, note)
     var onMemo: ((Int, Int, String, String, [Related]) async throws -> Void)?
     var onNote: ((Highlight, String) async -> Void)?
+    /// 형광펜 설명에 물어보기(2026-12-08): 질문 → 문답, 지우기, 바뀐 문답 목록 반영
+    var onHighlightQA: ((Highlight, String) async throws -> DrillQA)?
+    var onDeleteHighlightQA: ((Highlight, String) async throws -> Void)?
+    var onHighlightQAUpdate: ((Highlight, [DrillQA]) -> Void)?
     /// 엮기: 후보 찾기, 링크 추가/풀기, 다른 문장으로 이동
     var onRelated: ((String?, String?, String?, String?) async -> [Related])?
     var onAddLink: ((Highlight, Related) async -> Void)?
@@ -212,7 +216,10 @@ struct EntryView: View {
                                onRelated: onRelated, onAddLink: onAddLink, onRemoveLink: onRemoveLink, onOpenSentence: onOpenSentence,
                                stars: weightOf?(he) ?? 0, onStars: onWeight == nil ? nil : { w in Task { await onWeight?(he, w) } },
                                onOpen: onOpenPhrases == nil ? nil : phraseId(he).flatMap { pid in SyncManager.isTemp(pid) ? nil : { onOpenPhrases?(pid) } },
-                               speakText: he.phrase)
+                               speakText: he.phrase,
+                               onAskQA: onHighlightQA == nil ? nil : { q in try await onHighlightQA!(h, q) },
+                               onDeleteQA: onDeleteHighlightQA == nil ? nil : { qid in try await onDeleteHighlightQA!(h, qid) },
+                               onQAUpdate: { onHighlightQAUpdate?(h, $0) })
                 }
             }
             // 참고 번역 줄은 원문(형광펜 메모) 다음, 구조 분석 상자 위 (goni 2026-11-23 "참고 해석 위치는 구조분석 펼치기보다 위에"; 전에는 지적 다음 → 상자 아래 → 상자 위). 토글·기본 펼침은 그대로
@@ -747,12 +754,16 @@ struct SpeakButton: View {
 }
 
 /// 작은 🔊 아이콘 토글 (포스트잇·형광펜 메모·빨간 펜 지적·표현장): 읽는 중이면 빨간 ■
-/// 응용 결과에 바로 물어보기 (goni 2026-12-08 "작문하다 보면 궁금한 게 생겨서 따로 묻는데 이런 게 여기 내부에서", 웹 a652c93):
-/// 채점된 응용 결과 바로 아래 점선 밑에 문답(Q 파란 펜 · 답 연필, Q 옆 ×로 하나씩) + 질문 칸 한 줄. 온라인에서만(큐 없음), 실패하면 빨간 이유만. 밑줄 긋기 없음
-struct DrillQAView: View {
-    var drillId: String
+/// 문답 묶음 (응용 결과·형광펜 설명에 바로 물어보기, goni 2026-12-08, 웹 a652c93·fed9bb1):
+/// 점선 밑에 문답(Q 파란 펜 · 답 연필, Q 옆 ×로 하나씩) + 질문 칸 한 줄(showInput). 온라인에서만(큐 없음), 실패하면 빨간 이유만 두고 질문은 칸에 남는다. 밑줄 긋기 없음
+struct QAThreadView: View {
     var qa: [DrillQA]
     var size: CGFloat = 19
+    var placeholder = "이 문장에 대해 물어볼 것 (Enter)"
+    var showInput = true
+    var autoAskEnv: String? = nil           // DEBUG: 이 환경변수에 질문이 있으면 뜨자마자 보낸다
+    var ask: (String) async throws -> DrillQA
+    var delete: (String) async throws -> Void
     var onUpdate: ([DrillQA]) -> Void
     @ObservedObject private var net = Connectivity.shared
     @State private var question = ""
@@ -771,16 +782,18 @@ struct DrillQAView: View {
                     QAAnswerView(answer: x.answer.replacingOccurrences(of: "\n\\s*\n", with: "\n", options: .regularExpression), marks: [], onSet: nil)
                 }
             }
-            if net.isOnline {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    TextField("이 문장에 대해 물어볼 것 (Enter)", text: $question, axis: .vertical).font(Theme.hand(size + 1)).foregroundStyle(Theme.blueInk).tint(Theme.blueInk)
-                        .focused($focused).submitLabel(.send).autocorrectionDisabled().disabled(asking)
-                        .onSubmit { Task { await ask() } }
-                    if asking { Text("답 쓰는 중… ✎\u{FE0E}").font(Theme.hand(size - 1)).foregroundStyle(Theme.placeholder) }
-                    else if !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Tiny(title: "묻기", size: 18) { Task { await ask() } } }
+            if showInput {
+                if net.isOnline {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        TextField(placeholder, text: $question, axis: .vertical).font(Theme.hand(size + 1)).foregroundStyle(Theme.blueInk).tint(Theme.blueInk)
+                            .focused($focused).submitLabel(.send).autocorrectionDisabled().disabled(asking)
+                            .onSubmit { Task { await send() } }
+                        if asking { Text("답 쓰는 중… ✎\u{FE0E}").font(Theme.hand(size - 1)).foregroundStyle(Theme.placeholder) }
+                        else if !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Tiny(title: "묻기", size: 18) { Task { await send() } } }
+                    }
+                } else {
+                    Text("연결되면 물어볼 수 있다").font(Theme.hand(size - 1)).foregroundStyle(Theme.placeholder)
                 }
-            } else {
-                Text("연결되면 물어볼 수 있다").font(Theme.hand(size - 1)).foregroundStyle(Theme.placeholder)
             }
             if let err { Text(err).font(Theme.hand(size - 1)).foregroundStyle(Theme.red) }
         }
@@ -788,22 +801,35 @@ struct DrillQAView: View {
         .overlay(alignment: .top) { Line().stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Theme.pencil.opacity(0.5)).frame(height: 1) }
         .task {
             #if DEBUG
-            // 화면 확인용: LBN_AUTODRILLASK=<질문> 이면 결과가 나오자마자 그 질문을 보낸다
-            if let q = ProcessInfo.processInfo.environment["LBN_AUTODRILLASK"], qa.isEmpty, !asking { question = q; await ask() }
+            if let env = autoAskEnv, let q = ProcessInfo.processInfo.environment[env], qa.isEmpty, !asking { question = q; await send() }
             #endif
         }
     }
-    private func ask() async {
+    private func send() async {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !asking else { return }
         asking = true; err = nil
-        do { let r = try await SyncManager.shared.askDrill(id: drillId, question: q); onUpdate(qa + [r]); question = "" }
+        do { let r = try await ask(q); onUpdate(qa + [r]); question = "" }
         catch { err = error.localizedDescription }   // 실패하면 질문은 칸에 남는다
         asking = false
     }
     private func remove(_ qid: String) async {
-        do { try await SyncManager.shared.deleteDrillQA(id: drillId, qid: qid); onUpdate(qa.filter { $0.id != qid }) }
+        do { try await delete(qid); onUpdate(qa.filter { $0.id != qid }) }
         catch { err = error.localizedDescription }
+    }
+}
+
+/// 응용 결과에 바로 물어보기: QAThreadView + 응용 문답 API
+struct DrillQAView: View {
+    var drillId: String
+    var qa: [DrillQA]
+    var size: CGFloat = 19
+    var onUpdate: ([DrillQA]) -> Void
+    var body: some View {
+        QAThreadView(qa: qa, size: size, autoAskEnv: "LBN_AUTODRILLASK",
+                     ask: { q in try await SyncManager.shared.askDrill(id: drillId, question: q) },
+                     delete: { qid in try await SyncManager.shared.deleteDrillQA(id: drillId, qid: qid) },
+                     onUpdate: onUpdate)
     }
 }
 
@@ -1418,6 +1444,11 @@ struct MarkerMemo: View {
     var onStars: ((Int) -> Void)? = nil
     var onOpen: (() -> Void)? = nil            // "표현장 ↗" (표현장에 있을 때만)
     var speakText: String? = nil               // 🔊 구절만 한 번 (영어), 읽는 중엔 ■
+    /// 형광펜 설명에 물어보기(goni 2026-12-08 "차이가 뭐야도 질문할 수 있게 된 거야?", 웹 fed9bb1): "물어보기 ?"로 질문 칸을 열고, 저장된 문답은 칸을 닫아도 늘 보인다
+    var onAskQA: ((String) async throws -> DrillQA)? = nil
+    var onDeleteQA: ((String) async throws -> Void)? = nil
+    var onQAUpdate: (([DrillQA]) -> Void)? = nil
+    @State private var askOpen = ProcessInfo.processInfo.environment["LBN_AUTOHLASK"] != nil   // DEBUG 플래그면 열린 채 시작
     @State private var linking = false
     @State private var editing = false
     @State private var text = ""
@@ -1459,14 +1490,19 @@ struct MarkerMemo: View {
                     Button { text = n; editing = true; focused = true } label: { Text("✎\u{FE0E} \(n)").font(Theme.hand(20)).foregroundStyle(Theme.blueInk) }
                         .buttonStyle(.plain).disabled(onNote == nil).help("누르면 메모를 고친다")
                 }
-                if onTry != nil || (onRelated != nil && onAddLink != nil) || onOpen != nil || (onNote != nil && (h.note ?? "").isEmpty) {
+                if onTry != nil || onAskQA != nil || (onRelated != nil && onAddLink != nil) || onOpen != nil || (onNote != nil && (h.note ?? "").isEmpty) {
                     FlowLayout(spacing: 10) {   // 버튼이 늘어 한 줄에 안 들어가면 다음 줄로
                         if let onTry { TryButton(title: tryTitle, count: tryCount, action: onTry) }
+                        if onAskQA != nil { Tiny(title: askOpen ? "물어보기 접기" : "물어보기 ?", size: 17) { askOpen.toggle() } }
                         if onRelated != nil, onAddLink != nil { Tiny(title: linking ? "접기" : "엮기 ⟷\u{FE0E}", size: 17) { linking.toggle() } }
                         if let onOpen { Tiny(title: "표현장 ⧉\u{FE0E}", size: 17, action: onOpen) }
                         if onNote != nil, (h.note ?? "").isEmpty { Tiny(title: "+ 메모", size: 17) { text = ""; editing = true; focused = true } }
                     }
                 }
+            }
+            // 문답: 저장된 것은 늘, 질문 칸은 "물어보기 ?"로 열었을 때만
+            if let onAskQA, let onDeleteQA, askOpen || !h.qa.isEmpty {
+                QAThreadView(qa: h.qa, size: 18, placeholder: "이 구절에 대해 물어볼 것 (Enter)", showInput: askOpen, autoAskEnv: "LBN_AUTOHLASK", ask: onAskQA, delete: onDeleteQA, onUpdate: { onQAUpdate?($0) })
             }
             if linking, let onRelated, let onAddLink {
                 RelatedChips(span: h.span, excludeSentence: h.sentenceId, exclude: h.id, selectedKeys: Set(h.links.map(\.key)),

@@ -557,11 +557,12 @@ struct Highlight: Codable, Identifiable, Hashable {
     var note: String?          // 내 메모 (Claude 답과 별개)
     var links: [HighlightLink] = []
     var backlinks: [Backlink] = []
+    var qa: [DrillQA] = []     // 형광펜 설명에 물어본 문답(2026-12-08, 오래된 순). 새로 만든 응답(/ask·/memo)엔 없음
 
     init(id: String, sentenceId: String, articleId: String, startWord: Int, endWord: Int, span: String, answer: HighlightAnswer, createdAt: Int64, note: String? = nil) {
         self.id = id; self.sentenceId = sentenceId; self.articleId = articleId; self.startWord = startWord; self.endWord = endWord; self.span = span; self.answer = answer; self.createdAt = createdAt; self.note = note
     }
-    enum CodingKeys: String, CodingKey { case id, sentenceId, articleId, startWord, endWord, span, answer, createdAt, note, links, backlinks }
+    enum CodingKeys: String, CodingKey { case id, sentenceId, articleId, startWord, endWord, span, answer, createdAt, note, links, backlinks, qa }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -575,6 +576,7 @@ struct Highlight: Codable, Identifiable, Hashable {
         note = try c.decodeIfPresent(String.self, forKey: .note)
         links = (try? c.decodeIfPresent([HighlightLink].self, forKey: .links)) ?? []
         backlinks = (try? c.decodeIfPresent([Backlink].self, forKey: .backlinks)) ?? []
+        qa = (try? c.decodeIfPresent([DrillQA].self, forKey: .qa)) ?? []
     }
     var hasAnswer: Bool { !answer.meaning.isEmpty }
 }

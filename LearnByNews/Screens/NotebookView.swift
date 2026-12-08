@@ -669,6 +669,10 @@ final class NotebookModel: ObservableObject {
         if toKind == "highlight", let j = data?.highlights.firstIndex(where: { $0.id == toId }) { data?.highlights[j].backlinks.removeAll { $0.id == linkId } }
         if toKind == "phrase", let j = data?.phrases.firstIndex(where: { $0.id == toId }) { data?.phrases[j].backlinks?.removeAll { $0.id == linkId } }
     }
+    /// 형광펜 설명에 물어보기 (2026-12-08): 온라인 전용, 문답은 그 형광펜에 저장
+    func askHighlight(_ h: Highlight, _ q: String) async throws -> DrillQA { try await SyncManager.shared.askHighlight(id: h.id, question: q) }
+    func deleteHighlightQA(_ h: Highlight, _ qid: String) async throws { try await SyncManager.shared.deleteHighlightQA(id: h.id, qid: qid) }
+    func setHighlightQA(_ h: Highlight, _ qa: [DrillQA]) { if let i = data?.highlights.firstIndex(where: { $0.id == h.id }) { data?.highlights[i].qa = qa } }
     func setNote(_ h: Highlight, _ note: String) async {
         if let i = data?.highlights.firstIndex(where: { $0.id == h.id }) { data?.highlights[i].note = note.isEmpty ? nil : note }
         await SyncManager.shared.setHighlightNote(h.id, note: note)
@@ -1095,6 +1099,7 @@ struct NotebookView: View {
                 onDeleteHighlight: { h in await m.deleteHighlight(h) },
                 onMemo: { st, en, sp, n, ls in try await m.memo(x.id, start: st, end: en, span: sp, note: n, links: ls) },
                 onNote: { h, n in await m.setNote(h, n) },
+                onHighlightQA: { h, q in try await m.askHighlight(h, q) }, onDeleteHighlightQA: { h, qid in try await m.deleteHighlightQA(h, qid) }, onHighlightQAUpdate: { h, qa in m.setHighlightQA(h, qa) },
                 onRelated: { sp, q, es, ex in await m.related(span: sp, q: q, excludeSentence: es, exclude: ex) },
                 onAddLink: { h, r in await m.addLink(h, r) },
                 onRemoveLink: { h, l in await m.removeLink(h, l) },

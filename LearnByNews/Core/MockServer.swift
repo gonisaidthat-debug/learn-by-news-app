@@ -650,6 +650,19 @@ struct MockState {
                                      "reference": ref, "reference_ko": "(모의) 참고 영문의 한국어 뜻", "note": used ? "표현은 잘 썼다." : "표현을 꼭 넣어 보자."] as [String: Any]
             drills[i]["reference"] = ref
             return (200, drills[i])
+        case "POST /api/highlights/:id/qa":
+            // 형광펜 설명에 물어보기(2026-12-08): 없는 형광펜 404, 빈 질문 400
+            guard let i = highlights.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 형광펜"]) }
+            let q = (body["question"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !q.isEmpty else { return (400, ["error": "질문을 입력하세요"]) }
+            let row: [String: Any] = ["id": nextId("hq"), "question": q, "answer": "(모의) \(q)\n**\(highlights[i]["span"] ?? "")**는 이 문장에서 그 뜻이고, 비슷한 말과는 어감이 조금 다르다.", "created_at": Date().ms]
+            var qa = (highlights[i]["qa"] as? [[String: Any]]) ?? []; qa.append(row); highlights[i]["qa"] = qa
+            return (200, row)
+        case "DELETE /api/highlights/:id/qa/:id":
+            let qid = parts.last ?? ""
+            guard let i = highlights.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 형광펜"]) }
+            highlights[i]["qa"] = ((highlights[i]["qa"] as? [[String: Any]]) ?? []).filter { $0["id"] as? String != qid }
+            return (200, ["ok": true])
         case "POST /api/drills/:id/qa":
             // 응용 결과에 바로 물어보기(2026-12-08): 안 푼 문제 400, 없는 응용 404
             guard let i = drills.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 응용"]) }
