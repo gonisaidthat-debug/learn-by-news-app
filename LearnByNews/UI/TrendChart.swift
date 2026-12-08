@@ -1,18 +1,27 @@
 import SwiftUI
 
-/// 하루치 통계: 평균 점수(번역+응용), 등급별 채점 문장 수
+/// 하루치 통계: 기사 번역 점수·응용 점수(따로, 2026-12-07)와 등급별 채점 문장 수(합)
 struct DayStat: Identifiable, Hashable {
     var at: Int64                 // 그날 첫 활동 시각 (정렬·라벨용)
-    var pts: [Int]                // 점수 목록 (평균 계산)
-    var counts: [Grade: Int]      // A~D 개수
+    var artPts: [Int] = []        // 기사 번역 점수 목록
+    var drillPts: [Int] = []      // 응용 점수 목록
+    var counts: [Grade: Int]      // A~D 개수 (번역 + 응용)
     var id: Int64 { at }
-    var avg: Int? { pts.isEmpty ? nil : Int((Double(pts.reduce(0, +)) / Double(pts.count)).rounded()) }
+    private static func mean(_ xs: [Int]) -> Int? { xs.isEmpty ? nil : Int((Double(xs.reduce(0, +)) / Double(xs.count)).rounded()) }
+    var artAvg: Int? { Self.mean(artPts) }
+    var drillAvg: Int? { Self.mean(drillPts) }
+    /// 합친 평균 (머리줄·막대는 그대로 번역 + 응용 합)
+    var avg: Int? { Self.mean(artPts + drillPts) }
     var total: Int { counts.values.reduce(0, +) }
     var label: String { Date(ms: at).monthDay }
-    /// "11/13 · 81점 · 18문장 (A 5 · B 7 · C 4 · D 2)"
+    /// "11/13 · 기사 76점(12문장) · 응용 90점(6문장) · 합쳐서 81점 · 18문장 (A 5 · B 7 · C 4 · D 2)"
     var tooltip: String {
         let parts = [Grade.A, .B, .C, .D].compactMap { g in (counts[g] ?? 0) > 0 ? "\(g.rawValue) \(counts[g]!)" : nil }
-        return "\(label)" + (avg.map { " · \($0)점" } ?? "") + " · \(total)문장" + (parts.isEmpty ? "" : " (\(parts.joined(separator: " · ")))")
+        var s = label
+        if let a = artAvg { s += " · 기사 \(a)점(\(artPts.count)문장)" }
+        if let d = drillAvg { s += " · 응용 \(d)점(\(drillPts.count)문장)" }
+        if artAvg != nil, drillAvg != nil, let m = avg { s += " · 합쳐서 \(m)점" }
+        return s + " · \(total)문장" + (parts.isEmpty ? "" : " (\(parts.joined(separator: " · ")))")
     }
 }
 
@@ -27,19 +36,22 @@ enum Trend {
         }
     }
 
-    /// 채점(번역)과 응용을 날짜별로 묶는다 (건너뜀 제외)
+    /// 응용 선 색: 본문 파란 펜(#1f2f6b)은 잉크와 구분이 안 돼 밝은 파랑 (웹 #2b56c5). 색만으로 가르지 않게 점 모양(빈 점)도 다르다
+    static let drillBlue = Color(hex: 0x2B56C5)
+
+    /// 채점(번역)과 응용을 날짜별로 묶는다 (건너뜀 제외). 기사 번역과 응용은 따로 센다
     static func days(attempts: [LogAttempt], drills: [LogDrill]) -> [DayStat] {
         let cal = Calendar.current
         var map: [Date: DayStat] = [:]
-        func add(_ at: Int64, _ g: Grade) {
+        func add(_ at: Int64, _ g: Grade, drill: Bool) {
             guard g != .skip, let p = Grade.points[g] else { return }
             let day = cal.startOfDay(for: Date(ms: at))
-            var d = map[day] ?? DayStat(at: at, pts: [], counts: [:])
-            d.at = min(d.at, at); d.pts.append(p); d.counts[g, default: 0] += 1
+            var d = map[day] ?? DayStat(at: at, counts: [:])
+            d.at = min(d.at, at); if drill { d.drillPts.append(p) } else { d.artPts.append(p) }; d.counts[g, default: 0] += 1
             map[day] = d
         }
-        for a in attempts { add(a.createdAt, a.grade) }
-        for d in drills { if let g = d.grade, let t = d.answeredAt { add(t, g) } }
+        for a in attempts { add(a.createdAt, a.grade, drill: false) }
+        for d in drills { if let g = d.grade, let t = d.answeredAt { add(t, g, drill: true) } }
         return map.values.sorted { $0.at < $1.at }
     }
 }
@@ -52,7 +64,8 @@ struct TrendChart: View {
 
     private var lineH: CGFloat { compact ? 70 : 120 }
     private var barH: CGFloat { compact ? 36 : 60 }
-    private let leftPad: CGFloat = 30, rightPad: CGFloat = 10, gapY: CGFloat = 10
+    private let leftPad: CGFloat = 30, gapY: CGFloat = 10
+    private var rightPad: CGFloat { compact ? 10 : 46 }   // 선 끝 이름표("기사 76"·"응용 90") 자리
 
     var body: some View {
         if days.count < 2 {
@@ -75,22 +88,48 @@ struct TrendChart: View {
                                 ctx.stroke(Path { p in p.move(to: CGPoint(x: leftPad, y: y)); p.addLine(to: CGPoint(x: size.width - rightPad, y: y)) }, with: .color(Theme.ink.opacity(0.1)), lineWidth: 1)
                                 ctx.draw(Text("\(v)").font(.system(size: 9)).foregroundColor(Theme.pencil), at: CGPoint(x: leftPad - 10, y: y), anchor: .center)
                             }
-                            // 평균 점수 선
-                            let pts = days.enumerated().compactMap { i, d -> CGPoint? in d.avg.map { CGPoint(x: x(i), y: top + lineH - lineH * CGFloat($0) / 100) } }
-                            if pts.count >= 2 {
-                                var path = Path(); path.move(to: pts[0]); for p in pts.dropFirst() { path.addLine(to: p) }
-                                ctx.stroke(path, with: .color(Theme.red), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                            // 선 둘 (goni 2026-12-07 "응용과 기사를 분리해서 점수 그래프를"): 기사 번역(잉크, 찬 점) + 응용(파란 펜, 빈 점), 같은 0–100 축.
+                            // 갈래마다 그 갈래를 한 날만 잇는다. 숫자는 갈래마다 처음(숫자만)·끝(이름 + 숫자, 선 오른쪽 여백)만
+                            let yOf: (Int) -> CGFloat = { top + lineH - lineH * CGFloat($0) / 100 }
+                            struct Series { var name: String; var color: Color; var hollow: Bool; var pts: [(i: Int, v: Int)] }
+                            let series = [
+                                Series(name: "기사", color: Theme.ink, hollow: false, pts: days.enumerated().compactMap { i, d in d.artAvg.map { (i, $0) } }),
+                                Series(name: "응용", color: Trend.drillBlue, hollow: true, pts: days.enumerated().compactMap { i, d in d.drillAvg.map { (i, $0) } }),
+                            ]
+                            for s in series where s.pts.count >= 2 {
+                                var path = Path(); path.move(to: CGPoint(x: x(s.pts[0].i), y: yOf(s.pts[0].v)))
+                                for p in s.pts.dropFirst() { path.addLine(to: CGPoint(x: x(p.i), y: yOf(p.v))) }
+                                ctx.stroke(path, with: .color(s.color), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
                             }
-                            // 점: 지름 9, 종이색 테두리 2. 숫자는 처음·끝·최고·최저만
-                            let avgs = days.map { $0.avg ?? -1 }
-                            let maxV = avgs.max() ?? 0, minV = avgs.filter { $0 >= 0 }.min() ?? 0
-                            for (i, d) in days.enumerated() {
-                                guard let a = d.avg else { continue }
-                                let c = CGPoint(x: x(i), y: top + lineH - lineH * CGFloat(a) / 100)
-                                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 6.5, y: c.y - 6.5, width: 13, height: 13)), with: .color(Theme.paper))
-                                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)), with: .color(Theme.red))
-                                let label = i == 0 || i == days.count - 1 || a == maxV || a == minV
-                                if label { ctx.draw(Text("\(a)").font(.system(size: 10, weight: .semibold)).foregroundColor(Theme.ink), at: CGPoint(x: c.x, y: c.y - 12), anchor: .center) }
+                            for s in series {
+                                for p in s.pts {
+                                    let c = CGPoint(x: x(p.i), y: yOf(p.v))
+                                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - 6.5, y: c.y - 6.5, width: 13, height: 13)), with: .color(Theme.paper))
+                                    if s.hollow {
+                                        ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)), with: .color(Theme.paper))
+                                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(s.color), lineWidth: 2)
+                                    } else {
+                                        ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)), with: .color(s.color))
+                                    }
+                                }
+                            }
+                            // 처음 숫자(점 위), 끝 이름표(점 오른쪽). 두 갈래 끝이 가까우면 위아래로 벌린다
+                            let ends = series.compactMap { s in s.pts.last.map { (s: s, p: $0) } }
+                            var endY = ends.map { yOf($0.p.v) }
+                            if endY.count == 2, abs(endY[0] - endY[1]) < 13 {
+                                let mid = (endY[0] + endY[1]) / 2
+                                endY = endY[0] <= endY[1] ? [mid - 7, mid + 7] : [mid + 7, mid - 7]
+                            }
+                            for (k, e) in ends.enumerated() {
+                                ctx.draw(Text("\(e.s.name) \(e.p.v)").font(.system(size: 10, weight: .semibold)).foregroundColor(e.s.color), at: CGPoint(x: x(e.p.i) + 9, y: endY[k]), anchor: .leading)
+                            }
+                            let starts = series.compactMap { s in s.pts.first.map { (s: s, p: $0) } }
+                            for (k, st) in starts.enumerated() {
+                                // 끝과 같은 점이면 끝 이름표만. 두 갈래가 같은 날 가까운 값이면 응용 숫자는 점 아래
+                                if st.s.pts.count == 1 { continue }
+                                var at = CGPoint(x: x(st.p.i), y: yOf(st.p.v) - 12)
+                                if k == 1, let o = starts.first, o.p.i == st.p.i, abs(yOf(o.p.v) - yOf(st.p.v)) < 20 { at.y = yOf(st.p.v) + 13 }
+                                ctx.draw(Text("\(st.p.v)").font(.system(size: 10, weight: .semibold)).foregroundColor(st.s.color), at: at, anchor: .center)
                             }
                             // 등급별 쌓은 막대 (아래부터 A→D), 조각 사이 2pt 종이색 틈, 조각 최소 높이 5
                             for (i, d) in days.enumerated() {
@@ -129,7 +168,8 @@ struct TrendChart: View {
                 }
                 if !compact {
                     HStack(spacing: 12) {
-                        HStack(spacing: 4) { Capsule().fill(Theme.red).frame(width: 14, height: 2); Text("그날 평균 점수") }
+                        HStack(spacing: 4) { Capsule().fill(Theme.ink).frame(width: 14, height: 2); Circle().fill(Theme.ink).frame(width: 7, height: 7); Text("기사 번역") }
+                        HStack(spacing: 4) { Capsule().fill(Trend.drillBlue).frame(width: 14, height: 2); Circle().strokeBorder(Trend.drillBlue, lineWidth: 1.5).frame(width: 7, height: 7); Text("응용") }
                         ForEach([Grade.A, .B, .C, .D], id: \.self) { g in
                             HStack(spacing: 3) { RoundedRectangle(cornerRadius: 1).fill(Trend.color(g)).frame(width: 9, height: 9); Text(g.rawValue) }
                         }
