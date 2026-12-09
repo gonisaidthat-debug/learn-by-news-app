@@ -477,13 +477,35 @@ struct DoneView: View {
         router.shelfPath.append(.notebook(id: aid, focus: sid, browse: true))
     }
 
+    /// 총평 "N번" → 문장(2026-12-09): refs가 있으면 그것, 2026-12-09 전 총평(export엔 refs 없음)은 지금 공책의 채점된 문장(건너뜀 제외)을 순서대로 센 것으로 본다
+    private func reviewRefs(_ r: Review) -> ReviewRefs? {
+        guard let d = m.data else { return nil }
+        let refs = r.refs ?? d.sentences.sorted { $0.idx < $1.idx }.filter { $0.attempt != nil && $0.attempt?.grade != .skip }.map(\.id)
+        return ReviewRefs(refs: refs, valid: Set(d.sentences.map(\.id)))
+    }
     @ViewBuilder
     private func reviewBlock(_ r: Review) -> some View {
-        Text(r.summary).redpen(size: 24)
-        ForEach(Array(r.patterns.enumerated()), id: \.offset) { _, p in
-            (Text(p.title).underline(true, color: Theme.red) + Text("  ") + Text(p.detail)).redpen()
+        let refs = reviewRefs(r)
+        Group {
+            if let refs {
+                Text(refs.attributed(r.summary, color: Theme.red)).redpen(size: 24).tint(Theme.red)
+                ForEach(Array(r.patterns.enumerated()), id: \.offset) { _, p in
+                    (Text(refs.attributed(p.title, color: Theme.red)).underline(true, color: Theme.red) + Text("  ") + Text(refs.attributed(p.detail, color: Theme.red))).redpen().tint(Theme.red)
+                }
+                if !r.praise.isEmpty { Text(refs.attributed(r.praise, color: Theme.grade(.A))).handLine(size: 22, color: Theme.grade(.A)).tint(Theme.grade(.A)) }
+            } else {
+                Text(r.summary).redpen(size: 24)
+                ForEach(Array(r.patterns.enumerated()), id: \.offset) { _, p in
+                    (Text(p.title).underline(true, color: Theme.red) + Text("  ") + Text(p.detail)).redpen()
+                }
+                if !r.praise.isEmpty { Text(r.praise).handLine(size: 22, color: Theme.grade(.A)) }
+            }
+            ReviewCompareView(c: r.compare, size: 22, refs: refs)   // 지난 회차와 견주어 (2026-11-23)
         }
-        if !r.praise.isEmpty { Text(r.praise).handLine(size: 22, color: Theme.grade(.A)) }
-        ReviewCompareView(c: r.compare, size: 22)   // 지난 회차와 견주어 (2026-11-23)
+        // "N번" 링크 → 그 문장이 펼쳐진 열람 (웹 /a/:id?s=문장id)
+        .environment(\.openURL, OpenURLAction { url in
+            guard let sid = ReviewRefs.url(url) else { return .systemAction }
+            openSentence(articleId, sid); return .handled
+        })
     }
 }

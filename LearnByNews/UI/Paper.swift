@@ -337,9 +337,36 @@ struct MutedText: View {
 
 /// 총평의 "지난 회차와 견주어" (goni 2026-11-23 "좋아진 점 나빠진 점과 같이 변화된 점도", 웹 ReviewCompareView와 같음):
 /// 빨간 밑줄 제목 → ↑(초록) 좋아진 점 줄들 → ↓(빨강) 나빠진 점 줄들 → =(잉크색, 약간 흐리게) 달라진 점 한 줄. 둘째 줄부터는 화살표 뒤에 맞춘다. 비어 있으면 아무것도 안 그린다
+/// 총평의 "N번"을 누르면 그 문장으로 (goni 2026-12-09 "잘못된 부분 언급한 거 누르면 해당 문장으로 이동할 수 있는 링크", 웹 801f19d).
+/// 웹 정규식과 같다: "4번", "20, 21번", "44·39번", "32~34번"(양 끝만), 옛 총평의 "(3, 12, 42)" 안의 숫자마다. "3번째"·범위 밖·지금 공책에 없는 문장은 글자 그대로.
+/// 링크는 `lbn://s/<문장 id>` — 보여 주는 쪽이 `.environment(\.openURL)`로 받는다. 글씨·색은 그대로, 점선 밑줄만
+struct ReviewRefs {
+    var refs: [String]          // "N번" = refs[N-1]
+    var valid: Set<String>      // 지금 공책에 있는 문장 id
+    static let pattern = try! NSRegularExpression(pattern: #"(\d+(?:\s*[,·~–-]\s*\d+)*번(?!째)|\(\d+번?(?:\s*[,·]\s*\d+번?)*\))"#)
+    static let number = try! NSRegularExpression(pattern: #"\d+"#)
+    func sentence(for n: Int) -> String? { n >= 1 && n <= refs.count && valid.contains(refs[n - 1]) ? refs[n - 1] : nil }
+    func attributed(_ text: String, color: Color) -> AttributedString {
+        var out = AttributedString(text)
+        let ns = text as NSString
+        for m in Self.pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            for d in Self.number.matches(in: text, range: m.range) {
+                guard let n = Int(ns.substring(with: d.range)), let sid = sentence(for: n),
+                      let r = Range(d.range, in: text), let ar = Range(r, in: out) else { continue }
+                out[ar].link = URL(string: "lbn://s/\(sid)")
+                out[ar].underlineStyle = Text.LineStyle(pattern: .dot, color: color)   // SwiftUI 쪽 속성(UIKit NSUnderlineStyle은 Text가 안 그린다)
+                out[ar].foregroundColor = color
+            }
+        }
+        return out
+    }
+    static func url(_ u: URL) -> String? { u.scheme == "lbn" && u.host == "s" ? String(u.path.dropFirst()) : nil }
+}
+
 struct ReviewCompareView: View {
     var c: ReviewCompare?
     var size: CGFloat = 20
+    var refs: ReviewRefs? = nil     // 마지막 장: 번호를 링크로 (기록 탭·세션 총평은 nil)
     var body: some View {
         if let c, !c.isEmpty {
             Text("지난 회차와 견주어").font(Theme.hand(size)).foregroundStyle(Theme.red).underline(true, color: Theme.red).frame(height: Theme.lh)
@@ -351,7 +378,8 @@ struct ReviewCompareView: View {
     private func line(_ mark: String, _ markColor: Color, _ text: String, _ color: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(mark).font(Theme.hand(size)).fontWeight(.bold).foregroundStyle(markColor).frame(width: 16, alignment: .center)
-            Text(text).handLine(size: size, color: color)
+            if let refs { Text(refs.attributed(text, color: color)).handLine(size: size, color: color).tint(color) }   // 점선도 글자색
+            else { Text(text).handLine(size: size, color: color) }
         }
     }
 }

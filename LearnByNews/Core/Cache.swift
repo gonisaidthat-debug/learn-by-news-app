@@ -58,9 +58,10 @@ import SwiftData
     var patterns: Data          // [ReviewPattern] JSON
     var praise: String
     var compare: Data? = nil    // ReviewCompare JSON (2026-11-23, 없으면 nil)
+    var refs: [String]? = nil   // "N번" → 문장 id (2026-12-09, 옛 총평엔 없음)
     var createdAt: Int64
-    init(id: String, articleId: String, score: Int?, summary: String, patterns: Data, praise: String, compare: Data? = nil, createdAt: Int64) {
-        self.id = id; self.articleId = articleId; self.score = score; self.summary = summary; self.patterns = patterns; self.praise = praise; self.compare = compare; self.createdAt = createdAt
+    init(id: String, articleId: String, score: Int?, summary: String, patterns: Data, praise: String, compare: Data? = nil, createdAt: Int64, refs: [String]? = nil) {
+        self.id = id; self.articleId = articleId; self.score = score; self.summary = summary; self.patterns = patterns; self.praise = praise; self.compare = compare; self.createdAt = createdAt; self.refs = refs
     }
     var compareValue: ReviewCompare? { compare.flatMap { try? JSONDecoder.api.decode(ReviewCompare.self, from: $0) } }
 }
@@ -245,7 +246,7 @@ final class Cache {
         for p in x.phrases { ctx.insert(CachedPhrase(id: p.id, phrase: p.phrase, meaning: p.meaning, sentenceId: p.sentenceId, articleId: p.articleId, createdAt: p.createdAt, masteredAt: p.masteredAt, seq: p.seq, weight: p.weight, note: p.note)) }
         for r in x.reviews {
             ctx.insert(CachedReview(id: r.id, articleId: r.articleId, score: r.score, summary: r.review.summary ?? "", patterns: (try? JSONEncoder.api.encode(r.review.patterns ?? [])) ?? Data(), praise: r.review.praise ?? "",
-                                    compare: r.review.compare.flatMap { try? JSONEncoder.api.encode($0) }, createdAt: r.createdAt))
+                                    compare: r.review.compare.flatMap { try? JSONEncoder.api.encode($0) }, createdAt: r.createdAt, refs: r.review.refs))
         }
         for q in x.quizResults { ctx.insert(CachedQuizResult(id: q.id, key: q.key, sentenceId: q.sentenceId, source: q.source, correct: q.correct, createdAt: q.createdAt)) }
         for s in x.sessions { ctx.insert(CachedSession(id: s.id, startedAt: s.startedAt, endedAt: s.endedAt, attempts: s.attempts, score: s.score, articles: s.articles, createdAt: s.createdAt, drills: s.drills, review: s.review, memo: s.memo)) }
@@ -270,7 +271,7 @@ final class Cache {
         if let a = all(CachedAttempt.self).first(where: { $0.id == id }) { a.isVoid = v; try? ctx.save() }
     }
     private func toReview(_ r: CachedReview) -> Review {
-        Review(id: r.id, score: r.score, createdAt: r.createdAt, summary: r.summary, patterns: (try? JSONDecoder.api.decode([ReviewPattern].self, from: r.patterns)) ?? [], praise: r.praise, compare: r.compareValue)
+        Review(id: r.id, score: r.score, createdAt: r.createdAt, summary: r.summary, patterns: (try? JSONDecoder.api.decode([ReviewPattern].self, from: r.patterns)) ?? [], praise: r.praise, compare: r.compareValue, refs: r.refs)
     }
     private func toSession(_ s: CachedSession) -> StudySession {
         StudySession(id: s.id, startedAt: s.startedAt, endedAt: s.endedAt, attempts: s.attempts, score: s.score, articles: s.articles, createdAt: s.createdAt, drills: s.drills, review: s.review.flatMap { try? JSONDecoder.api.decode(SessionReview.self, from: $0) }, memo: s.memo)

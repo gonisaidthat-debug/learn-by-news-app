@@ -117,7 +117,8 @@ struct MockState {
             ["id": "p3", "phrase": "fully guaranteed (contract) with Box Plus/Minus (BPM) upside", "meaning": "(선수 계약이) 전액 보장되는, 방출되더라도 잔여 연봉을 모두 받는 — 박스스코어 기록으로 기여도를 추정하는", "seq": 3, "sentence_id": "s7", "article_id": "a2", "created_at": now - 86_400_000, "sentence_text": sentences[6]["text"]!, "article_title": articles[1]["title"]!, "mastered_at": NSNull()],   // 긴 표현·뜻 (줄바꿈 확인용)
         ]
         reviews = [["id": "r1", "article_id": "a2", "score": 90, "created_at": now - 2 * 86_400_000 + 200_000,
-                    "summary": "짧은 기사였지만 두 문장 모두 뜻을 정확히 옮겼다.", "patterns": [["title": "어감", "detail": "'완화하다'보다 '덜어 주다'처럼 우리말다운 표현을 고르면 좋다."]], "praise": "숫자와 단위를 빠뜨리지 않은 점이 좋다."]]
+                    "summary": "짧은 기사였지만 두 문장 모두 뜻을 정확히 옮겼다. 2번은 어순만 손보면 된다.", "patterns": [["title": "어감", "detail": "'완화하다'보다 '덜어 주다'처럼 우리말다운 표현을 고르면 좋다 (1, 2). 3번째 줄은 그대로."]], "praise": "1번에서 숫자와 단위를 빠뜨리지 않은 점이 좋다.",
+                    "refs": ["s7", "s8"]]]   // "N번" → 문장 id (2026-12-09)
         // LBN_COMPARE=1: r1에 "지난 회차와 견주어"가 있는 것처럼 (기록 탭·마지막 장 확인용)
         if ProcessInfo.processInfo.environment["LBN_COMPARE"] == "1" {
             reviews[0]["compare"] = ["better": ["관용구를 직역하던 버릇이 줄었다 — weigh on을 '부담을 주다'로 옮겼다.", "분사구문을 앞 절에 자연스럽게 붙였다."],
@@ -240,7 +241,8 @@ struct MockState {
             return (200, ["ok": true])
         case "POST /api/articles/:id/review":
             let r: [String: Any] = ["id": nextId("r"), "article_id": id, "score": body["score"] ?? NSNull(), "created_at": Date().ms,
-                                    "summary": "전체적으로 뜻은 잘 잡았다. 관용 표현을 직역하는 버릇만 고치면 된다.",
+                                    "summary": "전체적으로 뜻은 잘 잡았다. 관용 표현을 직역하는 버릇만 고치면 된다 — 1, 2번이 그렇다.",
+                                    "refs": sentences.filter { $0["article_id"] as? String == id && $0["attempt"] is [String: Any] && ((($0["attempt"] as? [String: Any])?["feedback"] as? [String: Any])?["grade"] as? String) != "skip" }.sorted { ($0["idx"] as! Int) < ($1["idx"] as! Int) }.map { $0["id"]! },
                                     "patterns": [["title": "관용구 직역", "detail": "weigh on, hold steady 같은 구는 사전 뜻보다 기사에서 쓰는 우리말 표현을 찾자."], ["title": "분사구문", "detail": "saying ~ 은 '~라고 말하며'로 앞 절에 붙인다."]],
                                     "praise": "숫자·고유명사를 정확히 옮겼다.",
                                     "compare": ["better": ["관용구를 직역하던 버릇이 줄었다 — weigh on을 '부담을 주다'로 옮겼다.", "분사구문을 앞 절에 자연스럽게 붙였다."],

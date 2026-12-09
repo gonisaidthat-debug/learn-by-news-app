@@ -142,9 +142,11 @@ struct Review: Codable, Identifiable, Hashable {
     var patterns: [ReviewPattern]
     var praise: String
     var compare: ReviewCompare?     // 지난 회차와 견주어 (없으면 nil)
+    /// 총평의 "N번" → refs[N-1] 문장 id(2026-12-09). 채점된 문장만 센 것이라 순번(idx)과 다르다. 2026-12-09 전 총평(export)엔 없음
+    var refs: [String]?
 
-    init(id: String, score: Int?, createdAt: Int64, summary: String, patterns: [ReviewPattern], praise: String, compare: ReviewCompare? = nil) {
-        self.id = id; self.score = score; self.createdAt = createdAt; self.summary = summary; self.patterns = patterns; self.praise = praise; self.compare = compare
+    init(id: String, score: Int?, createdAt: Int64, summary: String, patterns: [ReviewPattern], praise: String, compare: ReviewCompare? = nil, refs: [String]? = nil) {
+        self.id = id; self.score = score; self.createdAt = createdAt; self.summary = summary; self.patterns = patterns; self.praise = praise; self.compare = compare; self.refs = refs
     }
 
     init(from decoder: Decoder) throws {
@@ -156,6 +158,7 @@ struct Review: Codable, Identifiable, Hashable {
         patterns = try c.decodeIfPresent([ReviewPattern].self, forKey: .patterns) ?? []
         praise = try c.decodeIfPresent(String.self, forKey: .praise) ?? ""
         compare = try? c.decodeIfPresent(ReviewCompare.self, forKey: .compare)
+        refs = try? c.decodeIfPresent([String].self, forKey: .refs)
     }
 }
 
@@ -724,7 +727,7 @@ struct ExportPayload: Decodable {
     struct Article: Decodable { var id: String; var title: String; var source: String?; var createdAt: Int64 }
     struct Sentence: Decodable { var id: String; var articleId: String; var idx: Int; var paragraph: Int?; var text: String }
     struct Attempt: Decodable { var id: String; var sentenceId: String; var articleId: String; var translation: String; var grade: Grade; var feedback: Feedback; var createdAt: Int64; var void: Int? }
-    struct ReviewBody: Decodable { var summary: String?; var patterns: [ReviewPattern]?; var praise: String?; var compare: ReviewCompare? }
+    struct ReviewBody: Decodable { var summary: String?; var patterns: [ReviewPattern]?; var praise: String?; var compare: ReviewCompare?; var refs: [String]? }
     struct Review: Decodable { var id: String; var articleId: String; var score: Int?; var review: ReviewBody; var createdAt: Int64 }
     struct QuizResult: Decodable {
         var id: String; var key: String; var sentenceId: String; var source: String; var correct: Bool; var createdAt: Int64
