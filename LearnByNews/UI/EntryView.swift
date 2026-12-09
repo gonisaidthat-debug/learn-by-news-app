@@ -882,11 +882,56 @@ struct SpokenLine: View {
 /// 응용 "참고" 줄: 참고 영어 문장 + 🔊 + (— 한국어 뜻). 듣기는 영어 뒤·뜻 앞 (goni 2026-11-24 "이것도 문장 읽어주는 버튼")
 struct DrillRefLine: View {
     var fb: DrillFeedback
+    var drillId: String? = nil        // 있으면 참고 줄 끝 "구조 분석" (goni 2026-12-09 "참고로 써준 문장도 구조분석 할 수 있는 버튼", 웹 490b60d)
     var size: CGFloat = 22
+    @State private var st: Structure?
+    @State private var open = false
+    @State private var busy = false
+    @State private var err: String?
+    @ObservedObject private var net = Connectivity.shared
     var body: some View {
         let ko = fb.referenceKo ?? ""
-        SpokenLine(text: fb.reference, lead: Text("참고 ").font(Theme.hand(size - 5)), tail: Text(ko.isEmpty ? "" : " — \(ko)"), size: size, color: Theme.pencil)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                SpokenLine(text: fb.reference, lead: Text("참고 ").font(Theme.hand(size - 5)), tail: Text(ko.isEmpty ? "" : " — \(ko)"), size: size, color: Theme.pencil)
+                if let drillId, net.isOnline || st != nil {
+                    Tiny(title: busy ? "분석 중…" : open ? "구조 접기" : "구조 분석", color: open ? Theme.ink : Theme.pencil, size: size - 4) { Task { await toggle(drillId) } }
+                        .disabled(busy).fixedSize()
+                        .help(open ? "구조 분석 접기" : "참고 문장의 뼈대와 덩어리, 읽는 순서. 처음 한 번만 Claude가 분석하고 저장한다")
+                }
+            }
+            if let err { Text(err).font(Theme.hand(size - 4)).foregroundStyle(Theme.red) }
+            // 기사 문장과 같은 구조 상자. 상자 안 문답·메모 없음, 아래 "다시 분석 ↻"
+            if open, let st, let drillId {
+                StructureView(st: st, busy: busy, onAgain: { Task { await load(drillId, force: true) } }, onClose: { open = false }, showMemo: false)
+            }
+        }
+        .task {
+            #if DEBUG
+            // 화면 확인용: LBN_AUTODRILLSTRUCT=1 이면 결과가 나오자마자 "구조 분석"을 누른다
+            if let drillId, ProcessInfo.processInfo.environment["LBN_AUTODRILLSTRUCT"] != nil, st == nil, !busy { await toggle(drillId) }
+            #endif
+        }
     }
+    private func toggle(_ id: String) async {
+        if open { open = false; return }
+        if st == nil, let c = DrillStructureCache.get(id) { st = c }
+        if st == nil { await load(id, force: false) }
+        if st != nil { open = true }
+    }
+    private func load(_ id: String, force: Bool) async {
+        busy = true; err = nil
+        do { let r = try await SyncManager.shared.drillStructure(id: id, force: force); st = r; DrillStructureCache.put(id, r) }
+        catch { err = error.localizedDescription }
+        busy = false
+    }
+}
+
+/// 참고 문장 분석을 이 실행 동안만 기억 (접었다 펴도 다시 안 부른다). 기기에 저장하지 않아 구조 모아보기·오프라인과 무관
+enum DrillStructureCache {
+    private static var map: [String: Structure] = [:]
+    static func get(_ id: String) -> Structure? { map[id] }
+    static func put(_ id: String, _ s: Structure) { map[id] = s }
 }
 
 /// 내 영어 문장 줄 + 끝에 🔊 (써 보기 결과·응용 탭)
@@ -1042,7 +1087,7 @@ struct TryBox: View {
                 ForEach(Array(fb.issues.enumerated()), id: \.offset) { _, i in
                     (Text(i.mine).strikethrough(true, color: Theme.red) + Text(" →\u{FE0E} \(i.better)") + Text(i.why.isEmpty ? "" : " (\(i.why))").font(Theme.hand(18)).foregroundColor(Color(hex: 0xC0565A))).redpen(size: 21)
                 }
-                if !fb.reference.isEmpty { DrillRefLine(fb: fb, size: 21) }
+                if !fb.reference.isEmpty { DrillRefLine(fb: fb, drillId: r.id, size: 21) }
                 if !fb.note.isEmpty { Text(fb.note).pencil(size: 21) }
                 DrillQAView(drillId: r.id, qa: r.qa ?? [], size: 19) { result?.qa = $0 }   // 이 문장에 대해 바로 물어보기 (2026-12-08)
             } else if queued {
@@ -1083,7 +1128,7 @@ struct TryBox: View {
                                 ForEach(Array(fb.issues.enumerated()), id: \.offset) { _, i in
                                     (Text(i.mine).strikethrough(true, color: Theme.red) + Text(" →\u{FE0E} \(i.better)") + Text(i.why.isEmpty ? "" : " (\(i.why))").font(Theme.hand(17)).foregroundColor(Color(hex: 0xC0565A))).redpen(size: 20)
                                 }
-                                if !fb.reference.isEmpty { DrillRefLine(fb: fb, size: 20) }
+                                if !fb.reference.isEmpty { DrillRefLine(fb: fb, drillId: d.id, size: 20) }
                                 if !fb.note.isEmpty { Text(fb.note).pencil(size: 20) }
                                 DrillQAView(drillId: d.id, qa: d.qa ?? [], size: 18) { new in if let i = past.firstIndex(where: { $0.id == d.id }) { past[i].qa = new } }
                             }

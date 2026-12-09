@@ -70,6 +70,7 @@ struct MockState {
     var links: [[String: Any]] = []   // {id, from_highlight, to_kind, to_id, created_at}
     var cancelledDrills: Set<String> = []   // 응용 채점 멈추기 묘비 (서버 cancelled_attempts)
     var structures: [String: [String: Any]] = [:]
+    var drillStructures: [String: [String: Any]] = [:]   // 응용 참고 문장 분석 (2026-12-09)
     var sentenceQA: [[String: Any]] = []   // sentence_qa {id, sentence_id, question, answer, created_at}   // sentence_structures: sentence_id → analysis(+created_at)
     var masteryLog: [[String: Any]] = []   // phrase_mastery_log {id, phrase_id, action, note, attempt_id, sentence_id, created_at}
     // LBN_SESSION=1: 서버에도 시작점이 있는 상태(앱은 서버가 null이면 기기 캐시를 지우므로 둘이 맞아야 세션이 보인다)
@@ -412,27 +413,7 @@ struct MockState {
             let qaOf: ([String: Any]) -> [String: Any] = { [sentenceQA] o in var o = o; o["qa"] = sentenceQA.filter { $0["sentence_id"] as? String == id }; return o }
             if let saved = structures[id], (body["force"] as? Bool) != true { var o = saved; o["cached"] = true; o["memo"] = saved["memo"] ?? NSNull(); return (200, qaOf(o)) }
             guard let s = sentences.first(where: { $0["id"] as? String == id }), let text = s["text"] as? String else { return (404, ["error": "문장을 찾을 수 없습니다"]) }
-            // 단어를 넷으로 끊어 역할을 붙인 모의 분석 (화면 확인용)
-            let words = text.split(separator: " ").map(String.init)
-            let n = max(1, words.count / 4)
-            let cuts = [Array(words[0..<min(n, words.count)]), Array(words[min(n, words.count)..<min(2*n, words.count)]), Array(words[min(2*n, words.count)..<min(3*n, words.count)]), Array(words[min(3*n, words.count)...])]
-            let roles = ["주어", "동사", "목적어", "전치사구(시간)"]
-            let notes = ["문장의 주체", "주어의 동작 — 과거형", "동사가 받는 대상", "앞 전체를 꾸미는 때 표시 — 한국어에서는 맨 앞으로"]
-            let chunks: [[String: Any]] = cuts.enumerated().filter { !$0.element.isEmpty }.map { ["text": $0.element.joined(separator: " "), "role": roles[$0.offset], "note": notes[$0.offset]] }
-            var o: [String: Any] = [
-                "skeleton": "주어(\(cuts[0].joined(separator: " "))) + 동사(\(cuts[1].joined(separator: " "))) + 목적어 — 뒤에 때를 나타내는 전치사구",
-                "chunks": chunks,
-                // 꾸밈 관계 화살표 확인용 (2026-11-23): 같은 줄 / 아랫줄→윗줄 / 윗줄→아랫줄 하나씩 (덩어리가 넷일 때)
-                "links": chunks.count >= 4 ? [["from": 3, "to": 2, "label": "시간"], ["from": 2, "to": 1, "label": "꾸밈"], ["from": 0, "to": 3, "label": "동격"],
-                                              ["from": 3, "to": 0, "label": "부연", "from_group": 1, "to_group": 0]] : [],   // 묶음(술어부) → 묶음(주어부)
-                // 묶음 괄호 확인용: 안쪽 둘(0층) + 전체를 품는 하나(1층)
-                "groups": chunks.count >= 4 ? [["from": 0, "to": 1, "label": "주어부"], ["from": 2, "to": 3, "label": "술어부"], ["from": 0, "to": 3, "label": "문장 전체"]] : [],
-                "memo": structures[id]?["memo"] ?? NSNull(),   // 다시 분석해도 메모는 남는다
-                "reading": "주어와 동사를 먼저 잡고, 뒤의 전치사구는 때를 나타내므로 한국어에서는 맨 앞으로 옮겨 읽는다. 목적어는 동사 바로 뒤에 붙여 읽으면 된다.",
-                "pitfalls": ["전치사구를 목적어에 걸어 읽기 쉽다", "과거형 동사를 현재로 옮기기 쉽다"],
-                "mine": s["attempt"] is [String: Any] ? "주어·동사는 바로 잡았지만 마지막 전치사구를 목적어에 걸어 읽었다. 첨삭의 지적도 그 자리다." : "",
-                "created_at": Date().ms, "cached": false,
-            ]
+            var o = mockStructure(text, mine: s["attempt"] is [String: Any] ? "주어·동사는 바로 잡았지만 마지막 전치사구를 목적어에 걸어 읽었다. 첨삭의 지적도 그 자리다." : "", memo: structures[id]?["memo"])
             structures[id] = o
             return (200, qaOf(o))
         case "PUT /api/sentences/:id/qa/:id/marks":
@@ -663,6 +644,14 @@ struct MockState {
             guard let i = highlights.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 형광펜"]) }
             highlights[i]["qa"] = ((highlights[i]["qa"] as? [[String: Any]]) ?? []).filter { $0["id"] as? String != qid }
             return (200, ["ok": true])
+        case "POST /api/drills/:id/structure":
+            // 참고 문장 구조 분석(2026-12-09): 404 없는 응용, 400 안 푼 문제. 응용 id로 저장돼 두 번째부터 cached
+            guard let d = drills.first(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 응용"]) }
+            guard let fb = d["feedback"] as? [String: Any], let ref = fb["reference"] as? String, !ref.isEmpty else { return (400, ["error": "아직 채점되지 않았다"]) }
+            if let saved = drillStructures[id], (body["force"] as? Bool) != true { var o = saved; o["cached"] = true; return (200, o) }
+            var o = mockStructure(ref, mine: "", memo: nil); o["qa"] = []
+            drillStructures[id] = o
+            return (200, o)
         case "POST /api/drills/:id/qa":
             // 응용 결과에 바로 물어보기(2026-12-08): 안 푼 문제 400, 없는 응용 404
             guard let i = drills.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 응용"]) }
@@ -811,3 +800,29 @@ struct MockState {
     }
 }
 #endif
+
+/// 단어를 넷으로 끊어 역할을 붙인 모의 구조 분석 (화면 확인용). 기사 문장·응용 참고 문장 공용
+func mockStructure(_ text: String, mine: String, memo: Any?) -> [String: Any] {
+    // 단어를 넷으로 끊어 역할을 붙인 모의 분석 (화면 확인용)
+    let words = text.split(separator: " ").map(String.init)
+    let n = max(1, words.count / 4)
+    let cuts = [Array(words[0..<min(n, words.count)]), Array(words[min(n, words.count)..<min(2*n, words.count)]), Array(words[min(2*n, words.count)..<min(3*n, words.count)]), Array(words[min(3*n, words.count)...])]
+    let roles = ["주어", "동사", "목적어", "전치사구(시간)"]
+    let notes = ["문장의 주체", "주어의 동작 — 과거형", "동사가 받는 대상", "앞 전체를 꾸미는 때 표시 — 한국어에서는 맨 앞으로"]
+    let chunks: [[String: Any]] = cuts.enumerated().filter { !$0.element.isEmpty }.map { ["text": $0.element.joined(separator: " "), "role": roles[$0.offset], "note": notes[$0.offset]] }
+    let o: [String: Any] = [
+        "skeleton": "주어(\(cuts[0].joined(separator: " "))) + 동사(\(cuts[1].joined(separator: " "))) + 목적어 — 뒤에 때를 나타내는 전치사구",
+        "chunks": chunks,
+        // 꾸밈 관계 화살표 확인용 (2026-11-23): 같은 줄 / 아랫줄→윗줄 / 윗줄→아랫줄 하나씩 (덩어리가 넷일 때)
+        "links": chunks.count >= 4 ? [["from": 3, "to": 2, "label": "시간"], ["from": 2, "to": 1, "label": "꾸밈"], ["from": 0, "to": 3, "label": "동격"],
+                                      ["from": 3, "to": 0, "label": "부연", "from_group": 1, "to_group": 0]] : [],   // 묶음(술어부) → 묶음(주어부)
+        // 묶음 괄호 확인용: 안쪽 둘(0층) + 전체를 품는 하나(1층)
+        "groups": chunks.count >= 4 ? [["from": 0, "to": 1, "label": "주어부"], ["from": 2, "to": 3, "label": "술어부"], ["from": 0, "to": 3, "label": "문장 전체"]] : [],
+        "memo": memo ?? NSNull(),   // 다시 분석해도 메모는 남는다
+        "reading": "주어와 동사를 먼저 잡고, 뒤의 전치사구는 때를 나타내므로 한국어에서는 맨 앞으로 옮겨 읽는다. 목적어는 동사 바로 뒤에 붙여 읽으면 된다.",
+        "pitfalls": ["전치사구를 목적어에 걸어 읽기 쉽다", "과거형 동사를 현재로 옮기기 쉽다"],
+        "mine": mine,
+        "created_at": Date().ms, "cached": false,
+    ]
+    return o
+}

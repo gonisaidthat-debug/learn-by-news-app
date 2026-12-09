@@ -274,7 +274,7 @@ struct DrillsView: View {
                     ForEach(Array(fb.issues.enumerated()), id: \.offset) { _, i in
                         (Text(i.mine).strikethrough(true, color: Theme.red) + Text(" →\u{FE0E} \(i.better)") + Text(i.why.isEmpty ? "" : " (\(i.why))").font(Theme.hand(19)).foregroundColor(Color(hex: 0xC0565A))).redpen()
                     }
-                    if !fb.reference.isEmpty { DrillRefLine(fb: fb) }
+                    if !fb.reference.isEmpty { DrillRefLine(fb: fb, drillId: d.id) }
                     if !fb.note.isEmpty { Text(fb.note).pencil() }
                     DrillQAView(drillId: d.id, qa: d.qa ?? [], size: 20) { m.current?.qa = $0 }   // 이 문장에 대해 바로 물어보기 (2026-12-08)
                 }
