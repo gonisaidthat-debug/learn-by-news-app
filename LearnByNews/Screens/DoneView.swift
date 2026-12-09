@@ -477,10 +477,9 @@ struct DoneView: View {
         router.shelfPath.append(.notebook(id: aid, focus: sid, browse: true))
     }
 
-    /// 총평 "N번" → 문장(2026-12-09): refs가 있으면 그것, 2026-12-09 전 총평(export엔 refs 없음)은 지금 공책의 채점된 문장(건너뜀 제외)을 순서대로 센 것으로 본다
+    /// 총평 "N번" → 문장(2026-12-09): 서버 refs만 쓴다(근사 없음 — goni "맞춰", 서버가 옛 총평에도 refs를 채웠고 앱은 한 번 전체로 다시 받는다). 아직 refs가 없으면 번호는 글자 그대로
     private func reviewRefs(_ r: Review) -> ReviewRefs? {
-        guard let d = m.data else { return nil }
-        let refs = r.refs ?? d.sentences.sorted { $0.idx < $1.idx }.filter { $0.attempt != nil && $0.attempt?.grade != .skip }.map(\.id)
+        guard let d = m.data, let refs = r.refs else { return nil }
         return ReviewRefs(refs: refs, valid: Set(d.sentences.map(\.id)))
     }
     @ViewBuilder

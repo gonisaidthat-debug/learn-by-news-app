@@ -68,6 +68,8 @@ final class SyncManager: ObservableObject {
         guard Connectivity.shared.isOnline, (API.token ?? Keychain.get()) != nil else { return }
         await flushQueue()
         let c = Cache.shared
+        // 총평 refs 채우기(2026-12-09, goni "맞춰"): 서버가 옛 총평 전부에 refs를 넣었지만 created_at이 그대로라 증분으로는 안 내려온다 → 한 번은 전체로
+        if !UserDefaults.standard.bool(forKey: "lbn_full_refs_20261209") { c.needsFull = true; UserDefaults.standard.set(true, forKey: "lbn_full_refs_20261209") }
         let dayAgo = Date().ms - 86_400_000
         let full = c.exportedAt == nil || c.needsFull || (c.lastFullAt ?? 0) < dayAgo
         await sync(full: full)
