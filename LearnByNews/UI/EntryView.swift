@@ -160,6 +160,8 @@ struct EntryView: View {
     var onHighlightQA: ((Highlight, String) async throws -> DrillQA)?
     var onDeleteHighlightQA: ((Highlight, String) async throws -> Void)?
     var onHighlightQAUpdate: ((Highlight, [DrillQA]) -> Void)?
+    /// 메모만 한 형광펜에도 "이게 뭐야?"(2026-12-09): 설명을 받아 그 형광펜에 채운다(온라인 전용)
+    var onExplainHighlight: ((Highlight) async throws -> Void)?
     /// 엮기: 후보 찾기, 링크 추가/풀기, 다른 문장으로 이동
     var onRelated: ((String?, String?, String?, String?) async -> [Related])?
     var onAddLink: ((Highlight, Related) async -> Void)?
@@ -219,7 +221,8 @@ struct EntryView: View {
                                speakText: he.phrase,
                                onAskQA: onHighlightQA == nil ? nil : { q in try await onHighlightQA!(h, q) },
                                onDeleteQA: onDeleteHighlightQA == nil ? nil : { qid in try await onDeleteHighlightQA!(h, qid) },
-                               onQAUpdate: { onHighlightQAUpdate?(h, $0) })
+                               onQAUpdate: { onHighlightQAUpdate?(h, $0) },
+                               onExplain: onExplainHighlight == nil ? nil : { try await onExplainHighlight!(h) })
                 }
             }
             // 참고 번역 줄은 원문(형광펜 메모) 다음, 구조 분석 상자 위 (goni 2026-11-23 "참고 해석 위치는 구조분석 펼치기보다 위에"; 전에는 지적 다음 → 상자 아래 → 상자 위). 토글·기본 펼침은 그대로
@@ -1520,6 +1523,10 @@ struct MarkerMemo: View {
     var onAskQA: ((String) async throws -> DrillQA)? = nil
     var onDeleteQA: ((String) async throws -> Void)? = nil
     var onQAUpdate: (([DrillQA]) -> Void)? = nil
+    /// 메모만 한 형광펜(설명 없음)의 단추 줄 끝 "이게 뭐야? 🖍"(goni 2026-12-09 "메모만 한 경우도 '이게 뭐야'를 할 수 있게해줘", 웹 eb69501): 묻는 중… → 뜻·이유·비슷한 말이 채워지고 단추는 사라진다. 실패하면 이유를 옆에
+    var onExplain: (() async throws -> Void)? = nil
+    @State private var explaining = false
+    @State private var explainErr: String?
     @State private var askOpen = ProcessInfo.processInfo.environment["LBN_AUTOHLASK"] != nil   // DEBUG 플래그면 열린 채 시작
     @State private var linking = false
     @State private var editing = false
@@ -1562,13 +1569,26 @@ struct MarkerMemo: View {
                     Button { text = n; editing = true; focused = true } label: { Text("✎\u{FE0E} \(n)").font(Theme.hand(20)).foregroundStyle(Theme.blueInk) }
                         .buttonStyle(.plain).disabled(onNote == nil).help("누르면 메모를 고친다")
                 }
-                if onTry != nil || onAskQA != nil || (onRelated != nil && onAddLink != nil) || onOpen != nil || (onNote != nil && (h.note ?? "").isEmpty) {
+                if onTry != nil || onAskQA != nil || (onRelated != nil && onAddLink != nil) || onOpen != nil || (onNote != nil && (h.note ?? "").isEmpty) || (onExplain != nil && !h.hasAnswer) {
                     FlowLayout(spacing: 10) {   // 버튼이 늘어 한 줄에 안 들어가면 다음 줄로
                         if let onTry { TryButton(title: tryTitle, count: tryCount, action: onTry) }
                         if onAskQA != nil { Tiny(title: askOpen ? "물어보기 접기" : "물어보기 ?", size: 17) { askOpen.toggle() } }
                         if onRelated != nil, onAddLink != nil { Tiny(title: linking ? "접기" : "엮기 ⟷\u{FE0E}", size: 17) { linking.toggle() } }
                         if let onOpen { Tiny(title: "표현장 ⧉\u{FE0E}", size: 17, action: onOpen) }
                         if onNote != nil, (h.note ?? "").isEmpty { Tiny(title: "+ 메모", size: 17) { text = ""; editing = true; focused = true } }
+                        if let onExplain, !h.hasAnswer {
+                            Tiny(title: explaining ? "묻는 중…" : "이게 뭐야? 🖍\u{FE0E}", color: explaining ? Theme.placeholder : Theme.red, size: 17) {
+                                Task { explaining = true; explainErr = nil; do { try await onExplain() } catch { explainErr = error.localizedDescription }; explaining = false }
+                            }
+                            .disabled(explaining).help("이 구절의 뜻·이유·비슷한 말을 Claude에게 받는다. 내 메모는 그대로")
+                            .task {
+                                #if DEBUG
+                                // 화면 확인용: LBN_AUTOEXPLAIN=1 이면 메모만 한 형광펜의 "이게 뭐야?"를 바로 누른다
+                                if ProcessInfo.processInfo.environment["LBN_AUTOEXPLAIN"] != nil, !explaining { explaining = true; do { try await onExplain() } catch { explainErr = error.localizedDescription }; explaining = false }
+                                #endif
+                            }
+                            if let explainErr { Text(explainErr).font(Theme.hand(16)).foregroundStyle(Theme.red) }
+                        }
                     }
                 }
             }

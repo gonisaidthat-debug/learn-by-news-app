@@ -192,7 +192,7 @@ struct MockState {
     private func sents(of aid: String) -> [[String: Any]] { sentences.filter { $0["article_id"] as? String == aid }.sorted { ($0["idx"] as! Int) < ($1["idx"] as! Int) } }
 
     mutating func handle(method: String, path: String, query: String, body: [String: Any]) -> (Int, Any) {
-        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks"]
+        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain"]
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
@@ -631,6 +631,14 @@ struct MockState {
                                      "reference": ref, "reference_ko": "(모의) 참고 영문의 한국어 뜻", "note": used ? "표현은 잘 썼다." : "표현을 꼭 넣어 보자."] as [String: Any]
             drills[i]["reference"] = ref
             return (200, drills[i])
+        case "POST /api/highlights/:id/explain":
+            // 메모만 한 형광펜에도 "이게 뭐야?"(2026-12-09): 설명이 빈 형광펜에만. 이미 있으면 400, 없으면 404
+            guard let i = highlights.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 형광펜"]) }
+            if let a = highlights[i]["answer"] as? [String: Any], !((a["meaning"] as? String) ?? "").isEmpty { return (400, ["error": "이미 설명이 있습니다"]) }
+            let span = highlights[i]["span"] as? String ?? ""
+            let answer: [String: Any] = ["meaning": "(모의) \(span)의 뜻", "why": "문맥상 이런 뜻", "similar": "similar phrase"]
+            highlights[i]["answer"] = answer   // note는 그대로
+            return (200, ["answer": answer])
         case "POST /api/highlights/:id/qa":
             // 형광펜 설명에 물어보기(2026-12-08): 없는 형광펜 404, 빈 질문 400
             guard let i = highlights.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 형광펜"]) }

@@ -578,6 +578,13 @@ final class SyncManager: ObservableObject {
         guard Connectivity.shared.isOnline else { throw APIError.network("지금은 오프라인 · 연결되면 분석") }
         return try await API.shared.drillStructure(id, force: force)
     }
+    /// 메모만 한 형광펜 설명 받기(2026-12-09): 온라인에서만(Claude 호출). 받은 설명은 기사 저장본에도 반영
+    func explainHighlight(id: String) async throws -> HighlightAnswer {
+        guard Connectivity.shared.isOnline, !Self.isTemp(id) else { throw APIError.network("연결되면 물어볼 수 있다") }
+        let a = try await API.shared.explainHighlight(id)
+        Cache.shared.needsFull = true
+        return a
+    }
     /// 형광펜 문답(2026-12-08): 온라인에서만(큐 없음)
     func askHighlight(id: String, question: String) async throws -> DrillQA {
         guard Connectivity.shared.isOnline, !Self.isTemp(id) else { throw APIError.network("연결되면 물어볼 수 있다") }
