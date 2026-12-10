@@ -328,6 +328,19 @@ struct EntryView: View {
 
     /// 표현장 ↗ 대상: 그 문장의 같은 글자 표현(없으면 공책의 같은 글자 아무 표현)
     private func phraseId(_ e: Expression) -> String? { savedPhrases.first { $0.phrase == e.phrase }?.id }
+    /// 아래에 붙는 포스트잇: Claude가 뽑아 준 표현 + 첨삭 설명에서 눌러 붙인 패턴(설명에 나온 순서, 이 문장에 붙어 있는 것만, 같은 글자가 이미 있으면 생략; 글자·뜻은 표현장 항목의 것)
+    /// (goni 2026-12-10 "이렇게 표현장 추가하면 아래 포스팃을 추가해줄 수 있어?"). 표현장에서 떼면 포스트잇도 사라진다
+    private func stickies(_ fb: Feedback) -> [Expression] {
+        var list = fb.expressions
+        for i in fb.issues {
+            let src = i.source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            for p in WhyPatterns.parts(i.why) {
+                guard case .quoted(_, let text, _) = p, text.lowercased() != src, let sp = savedPhrases.first(where: { $0.phrase == text }) else { continue }
+                if !list.contains(where: { $0.phrase == sp.phrase }) { list.append(Expression(phrase: sp.phrase, meaning: sp.meaning)) }
+            }
+        }
+        return list
+    }
 
     /// 첨삭 설명 " (why)" — 따옴표 친 영어는 링크(lbn://pat/<조각 번호>). 지적 구절과 같은 것은 줄 끝 "표현장에 ＋"가 맡으므로 그냥 글자.
     /// 안 붙은 것: 점선 밑줄 + 작은 "＋"(누르는 중엔 "붙이는 중…"). 붙은 것: 초록 + "✓". 실패하면 줄 끝에 연필색으로 이유
@@ -421,6 +434,7 @@ struct EntryView: View {
 
     @ViewBuilder
     private func marks(_ fb: Feedback) -> some View {
+        let stickyList = stickies(fb)
         do {
             // 동작 줄은 내 번역 바로 아래 (goni 2026-11-23 "다시쓰기랑 같이 있는 버튼은 내가 직접 쓴 해석 밑으로"; 전에는 지적·이전 시도 다음, 포스트잇 위): 다시 쓰기 ↻ · 잘못 눌렀다 ✗ · 문장을 표현장에 ＋ · ⋯(앞/뒤와 합치기). 복사·듣기·구조 분석은 원문 줄 끝
             FlowLayout(spacing: 16, rowSpacing: 0) {   // 버튼이 늘어 한 줄에 안 들어가면 다음 줄로
@@ -461,7 +475,7 @@ struct EntryView: View {
             let saved = sp != nil
             let e = Expression(phrase: src, meaning: i.meaning)
             // 같은 표현이 포스트잇에도 있으면 엮기 줄은 포스트잇 쪽에서만 보여 준다
-            let onSticky = fb.expressions.contains { $0.phrase == src }
+            let onSticky = stickyList.contains { $0.phrase == src }
             // 설명 속 따옴표 친 영어('not about A as much as B')는 점선 밑줄 + ＋ 링크 → 누르면 표현장에 (goni 2026-12-10). 붙은 것은 초록 ✓ → 표현장에서 보여 주기만
             (Text(i.source).underline(true, color: Theme.red) + Text(" →\u{FE0E} \(i.meaning)") + whyText(i, index: idx))
                 .redpen()
@@ -508,8 +522,8 @@ struct EntryView: View {
                 }
             }
         }
-        if !fb.expressions.isEmpty {
-            StickyRow(items: fb.expressions.enumerated().map { (i, e) in (e, savedPhrases.contains { $0.phrase == e.phrase }, i) }, onTap: onTogglePhrase,
+        if !stickyList.isEmpty {
+            StickyRow(items: stickyList.enumerated().map { (i, e) in (e, savedPhrases.contains { $0.phrase == e.phrase }, i) }, onTap: onTogglePhrase,
                       onTry: onFree == nil ? nil : { e in tryExpr = tryExpr == e ? nil : e },
                       tryLabel: { e in tryExpr == e ? "접기" : tryTitle(e.phrase) }, counts: drillCounts, openPhrase: tryExpr?.phrase,
                       backlinks: { e in savedPhrases.first { $0.phrase == e.phrase }?.backlinks ?? [] }, onOpenSentence: onOpenSentence,
@@ -525,7 +539,7 @@ struct EntryView: View {
                       onOpen: onOpenPhrases == nil ? nil : { e in if let pid = phraseId(e), !SyncManager.isTemp(pid) { onOpenPhrases?(pid) } },
                       onSpeak: { _ in })   // 🔊는 SpeakIcon이 스스로 토글(있음 표시만)
             // 포스트잇 쪽 "엮기"가 열려 있으면 후보 칩은 포스트잇 줄 아래에
-            if let id = linkingPhrase, let sp = savedPhrases.first(where: { $0.id == id }), fb.expressions.contains(where: { $0.phrase == sp.phrase }) { phraseLinkPicker(sp) }
+            if let id = linkingPhrase, let sp = savedPhrases.first(where: { $0.id == id }), stickyList.contains(where: { $0.phrase == sp.phrase }) { phraseLinkPicker(sp) }
         }
         if let e = tryExpr, let onFree {
             TryBox(expr: e, onFree: onFree, onDrillFor: onDrillFor, onAnswerDrill: onAnswerDrill, onClose: { tryExpr = nil }, onGraded: { onDrillGraded?(e.phrase) })

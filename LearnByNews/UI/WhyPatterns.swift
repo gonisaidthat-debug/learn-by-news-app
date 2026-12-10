@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// 첨삭 설명(`issue.why`) 속 따옴표 친 영어 표현·패턴 (goni 2026-12-10 "첨삭에서 나온 not about A as much as B 라는걸 표현장에 넣으려면").
-/// 웹 `web/src/whyPatterns.ts`의 `whyParts(why)`와 같은 규칙으로 조각을 낸다. 누르면 표현장에 붙는 조각이 된다
+/// 첨삭 설명(`issue.why`) 속 영어 표현·패턴 (goni 2026-12-10 "첨삭에서 나온 not about A as much as B 라는걸 표현장에 넣으려면").
+/// 웹 `web/src/whyPatterns.ts`의 `whyParts(why)`와 같은 규칙으로 조각을 낸다. 누르면 표현장에 붙는 조각이 된다.
+/// 따옴표 친 영어는 한 단어도 잡고, 따옴표 없이 쓴 영어는 두 단어 이상 이어질 때만 잡는다 (goni 2026-12-10 "combine A with B는 왜 안잡힌거야?")
 enum WhyPart: Equatable {
     case text(String)
-    /// quoted = 따옴표까지 포함한 글자, text = 안의 글자(앞뒤 공백 제거), meaning = 바로 뒤에 `'Y'라는 뜻`으로 붙어 있을 때의 Y(없으면 nil → 서버가 Claude에게 받는다)
+    /// quoted = 화면에 보이는 글자(따옴표 친 것은 따옴표 포함, 따옴표 없는 것은 text와 같음), text = 표현 글자, meaning = 바로 뒤에 `'Y'라는 뜻`으로 붙어 있을 때의 Y(없으면 nil → 서버가 Claude에게 받는다)
     case quoted(quoted: String, text: String, meaning: String?)
 }
 
@@ -19,11 +20,44 @@ enum WhyPatterns {
         return false
     }
     /// 바로 뒤에 따옴표로 뜻이 붙어 있을 때만 그 뜻을 쓴다: 'X'는 'Y'라는 뜻 …
-    private static let meaningAfter = try! NSRegularExpression(pattern: #"^(?:이란|란|은|는|이|가)?\s*(?:'([^'\n]{1,60})'|"([^"\n]{1,60})"|‘([^’\n]{1,60})’|“([^”\n]{1,60})”)\s*(?:이라는|라는|는|의|을|를)\s*뜻"#)
+    private static let meaningAfterRe = try! NSRegularExpression(pattern: #"^(?:이란|란|은|는|이|가)?\s*(?:'([^'\n]{1,60})'|"([^"\n]{1,60})"|‘([^’\n]{1,60})’|“([^”\n]{1,60})”)\s*(?:이라는|라는|는|의|을|를)\s*뜻"#)
+    /// 따옴표 없이 쓴 영어: 낱말이 빈칸 하나로 둘 이상 이어진 것 (combine A with B, as ~ goes). 자리 표시 글자 뒤의 쉼표는 이어 붙인다 (whether A, through B)
+    private static let bareRe = try! NSRegularExpression(pattern: #"(?:[A-Z],(?= [A-Za-z])|[A-Za-z][A-Za-z'’-]*)(?: (?:[A-Z],(?= [A-Za-z])|[A-Za-z][A-Za-z'’-]*|~|…))+"#)
+
+    private static func meaningAfter(_ rest: String) -> String? {
+        guard let m = meaningAfterRe.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) else { return nil }
+        for g in 1...4 where m.range(at: g).location != NSNotFound {
+            guard let r = Range(m.range(at: g), in: rest) else { return nil }
+            let y = rest[r].trimmingCharacters(in: .whitespaces)
+            return !y.isEmpty && !twoLetters(y) ? y : nil
+        }
+        return nil
+    }
+
+    /// 따옴표 밖 글에서 따옴표 없는 영어 구절을 마저 찾는다. 사람·팀 이름처럼 대문자 낱말뿐인 것은 뺀다
+    private static func bareParts(_ seg: String, prev: Character?) -> [WhyPart] {
+        var out: [WhyPart] = []
+        var from = seg.startIndex
+        for m in bareRe.matches(in: seg, range: NSRange(seg.startIndex..., in: seg)) {
+            guard let r = Range(m.range, in: seg) else { continue }
+            let before: Character? = r.lowerBound > seg.startIndex ? seg[seg.index(before: r.lowerBound)] : prev
+            if let b = before, alnum(b) || "'’-".contains(b) { continue }
+            var text = String(seg[r])
+            while let l = text.last, "'’-".contains(l) { text.removeLast() }
+            guard text.split(separator: " ").contains(where: { w in w.count > 1 && w.first.map { $0.isASCII && $0.isLowercase } == true }) else { continue }
+            if r.lowerBound > from { out.append(.text(String(seg[from..<r.lowerBound]))) }
+            let end = seg.index(r.lowerBound, offsetBy: text.count)
+            out.append(.quoted(quoted: text, text: text, meaning: meaningAfter(String(seg[end...]))))
+            from = end
+        }
+        if from < seg.endIndex { out.append(.text(String(seg[from...]))) }
+        return out
+    }
 
     static func parts(_ why: String) -> [WhyPart] {
         let c = Array(why)
         var out: [WhyPart] = []
+        func plain(_ a: Int, _ b: Int) { if b > a { out += bareParts(String(c[a..<b]), prev: a > 0 ? c[a - 1] : nil) } }
         var from = 0, i = 0
         while i < c.count {
             defer { i += 1 }
@@ -42,20 +76,12 @@ enum WhyPatterns {
             if end < 0 { continue }
             let text = String(c[(i + 1)..<end]).trimmingCharacters(in: .whitespaces)
             if !twoLetters(text) { i = end; continue }
-            let rest = String(c[(end + 1)...])
-            var meaning: String? = nil
-            if let m = meaningAfter.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) {
-                for g in 1...4 where m.range(at: g).location != NSNotFound {
-                    if let r = Range(m.range(at: g), in: rest) { let y = rest[r].trimmingCharacters(in: .whitespaces); if !y.isEmpty, !twoLetters(y) { meaning = y } }
-                    break
-                }
-            }
-            if i > from { out.append(.text(String(c[from..<i]))) }
-            out.append(.quoted(quoted: String(c[i...end]), text: text, meaning: meaning))
+            plain(from, i)
+            out.append(.quoted(quoted: String(c[i...end]), text: text, meaning: meaningAfter(String(c[(end + 1)...]))))
             from = end + 1
             i = end
         }
-        if from < c.count { out.append(.text(String(c[from...]))) }
+        plain(from, c.count)
         return out
     }
 

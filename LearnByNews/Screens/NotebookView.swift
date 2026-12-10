@@ -858,6 +858,8 @@ struct NotebookView: View {
             if let sid = ProcessInfo.processInfo.environment["LBN_AUTOREMOVE"], m.data?.sentences.contains(where: { $0.id == sid }) == true { _ = await m.remove(sid) }
             // 화면 확인용: LBN_AUTOOPEN=<문장 id> 이면 그 항목을 펼친다. LBN_AUTOVOID=<문장 id> 이면 그 문장의 지금 번역을 "잘못 눌렀다"로 표시한 뒤 입력을 접고 항목을 펼친다
             if let sid = ProcessInfo.processInfo.environment["LBN_AUTOOPEN"] { m.open = sid; m.requestScroll(sid) }
+            // 화면 확인용: LBN_AUTOSCROLL=<문장 id> 이면 5초 뒤 그 문장을 가운데로(펼친 문장의 아랫부분을 보려고)
+            if let t = ProcessInfo.processInfo.environment["LBN_AUTOSCROLL"] { Task { try? await Task.sleep(for: .seconds(5)); m.requestScroll(t) } }
             // 화면 확인용: LBN_AUTOSPLIT=<문장 id>:<at> 이면 그 문장의 나누기 상자를 열고 2초 뒤 그 자리에서 나눈다
             if let v = ProcessInfo.processInfo.environment["LBN_AUTOSPLIT"] { let p = v.split(separator: ":").map(String.init); if p.count == 2, let at = Int(p[1]) { m.splitting = p[0]; try? await Task.sleep(for: .seconds(2)); await m.split(p[0], at: at) } }
             // 화면 확인용: LBN_FIND=<말> 이면 찾기 칸을 열고 그 말로 한 번 이동한다

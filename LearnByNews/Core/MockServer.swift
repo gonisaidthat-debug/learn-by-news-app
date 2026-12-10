@@ -86,7 +86,7 @@ struct MockState {
             ["id": "a1", "title": "Fed holds rates steady as inflation cools", "source": "https://example.com/fed", "created_at": now - 86_400_000],
             ["id": "a2", "title": "Seoul to expand bike lanes along Han River", "source": "", "created_at": now - 3 * 86_400_000],
         ]
-        let f1 = fb("B", issues: [["source": "held rates steady", "mine": "금리를 유지했다", "meaning": "금리를 동결했다", "why": "경제 기사에서는 '동결'이 관용 표현. 'hold steady'는 '변동 없이 유지하다'라는 뜻이고, 'keep rates on hold'도 같은 말이다. 'held rates steady'는 과거형"]],
+        let f1 = fb("B", issues: [["source": "held rates steady", "mine": "금리를 유지했다", "meaning": "금리를 동결했다", "why": "경제 기사에서는 '동결'이 관용 표현. 'hold steady'는 '변동 없이 유지하다'라는 뜻이고, 'keep rates on hold'도 같은 말이다. 'held rates steady'는 과거형. keep A steady는 '~을 그대로 유지하다'라는 뜻"]],
                     ref: "연준은 수요일 기준금리를 동결하며 물가 상승세가 계속 둔화하고 있다고 밝혔다.",
                     expr: [["phrase": "hold rates steady", "meaning": "금리를 동결하다"], ["phrase": "cool", "meaning": "(물가 등이) 둔화하다"]])
         let f2 = fb("A", ref: "파월 의장은 위원회가 서두르지 않는다고 말했다.", expr: [["phrase": "in no hurry", "meaning": "서두르지 않는"]])
