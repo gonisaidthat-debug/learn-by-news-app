@@ -850,7 +850,9 @@ func mockStructure(_ text: String, mine: String, memo: Any?) -> [String: Any] {
     // 단어를 넷으로 끊어 역할을 붙인 모의 분석 (화면 확인용)
     let words = text.split(separator: " ").map(String.init)
     let n = max(1, words.count / 5)   // 넷으로 끊되 마지막 덩어리가 길게(6단어 이상이면 "한 번 더 분석"을 누를 수 있다, 2026-12-10)
-    let cuts = [Array(words[0..<min(n, words.count)]), Array(words[min(n, words.count)..<min(2*n, words.count)]), Array(words[min(2*n, words.count)..<min(3*n, words.count)]), Array(words[min(3*n, words.count)...])]
+    // 13단어 이상이면 두 번째 덩어리를 길게(2·6·2·나머지): 가운데 줄 아래에 칸이 끼고 뒤 줄이 밀리는지·화살표가 칸을 피하는지 확인용
+    let b: [Int] = words.count >= 13 ? [2, 8, 10] : [n, 2 * n, 3 * n]
+    let cuts = [Array(words[0..<min(b[0], words.count)]), Array(words[min(b[0], words.count)..<min(b[1], words.count)]), Array(words[min(b[1], words.count)..<min(b[2], words.count)]), Array(words[min(b[2], words.count)...])]
     let roles = ["주어", "동사", "목적어", "전치사구(시간)"]
     let notes = ["문장의 주체", "주어의 동작 — 과거형", "동사가 받는 대상", "앞 전체를 꾸미는 때 표시 — 한국어에서는 맨 앞으로"]
     let chunks: [[String: Any]] = cuts.enumerated().filter { !$0.element.isEmpty }.map { ["text": $0.element.joined(separator: " "), "role": roles[$0.offset], "note": notes[$0.offset]] }

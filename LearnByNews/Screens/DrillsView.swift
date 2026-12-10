@@ -359,7 +359,12 @@ private extension View {
     /// 화면 확인용: LBN_AUTOSCROLL=1 이면 (닫기까지 끝난 뒤) 최근 응용 목록 끝으로 (DEBUG)
     func scrollDrillsEndIfAsked() -> some View {
         ScrollViewReader { proxy in
-            self.task {
+            self
+            // 참고 문장 구조 상자의 덩어리 안 분석 칸이 화면 아래로 벗어났을 때 (2026-12-10)
+            .onReceive(NotificationCenter.default.publisher(for: .lbnScrollTo)) { n in
+                if let id = n.object as? String { withAnimation { proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.75)) } }
+            }
+            .task {
                 #if DEBUG
                 if ProcessInfo.processInfo.environment["LBN_AUTOSCROLL"] == "1" { try? await Task.sleep(for: .seconds(12)); SessionModel.shared.msg = nil; try? await Task.sleep(for: .seconds(1)); proxy.scrollTo("recent-end", anchor: .bottom) }   // 패널 닫고(목록을 가림) 스크롤
                 #endif

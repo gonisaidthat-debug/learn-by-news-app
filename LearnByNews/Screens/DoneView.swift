@@ -446,6 +446,7 @@ struct DoneView: View {
                                 onPhraseNote: { e, t in await m.setPhraseNote(s.id, e, t) },
                                 onOpenPhrases: { pid in phrasesSheet = pid },
                                 onStructure: { f in try await SyncManager.shared.structure(sentenceId: s.id, force: f) },
+                                onSubStructure: { i, f in try await SyncManager.shared.subStructure(sentenceId: s.id, chunk: i, force: f) },
                                 onAskSentence: { q in try await SyncManager.shared.askSentence(sentenceId: s.id, question: q) },
                                 onDeleteQA: { qid in try await SyncManager.shared.deleteSentenceQA(sentenceId: s.id, qid: qid) }
                             )

@@ -50,6 +50,10 @@ final class StructuresModel: ObservableObject {
         } catch { err = error.localizedDescription }
         busy = nil
     }
+    /// 덩어리 한 번 더 분석(2026-12-10): subs 전체를 갈아 끼운다
+    func sub(_ sid: String, _ chunk: Int, _ force: Bool) async throws {
+        full[sid]?.subs = try await SyncManager.shared.subStructure(sentenceId: sid, chunk: chunk, force: force)
+    }
     func ask(_ sid: String, _ q: String) async throws {
         let r = try await SyncManager.shared.askSentence(sentenceId: sid, question: q)
         full[sid]?.qa = (full[sid]?.qa ?? []) + [r]
@@ -153,7 +157,8 @@ struct StructuresSection: View {
             if isOpen, let st = m.full[it.sentenceId] {
                 StructureView(st: st, busy: m.busy == it.sentenceId, onAgain: { Task { await m.toggle(it, force: true) } }, onClose: { m.open = nil },
                               onAsk: { q in try await m.ask(it.sentenceId, q) }, onDeleteQA: { qid in try await m.deleteQA(it.sentenceId, qid) },
-                              onMarks: { qid, ms in try await m.setMarks(it.sentenceId, qid, ms) }, showMemo: false)
+                              onMarks: { qid, ms in try await m.setMarks(it.sentenceId, qid, ms) }, showMemo: false,
+                              onSub: { i, f in try await m.sub(it.sentenceId, i, f) })
                     .padding(.vertical, 4)
             }
         }

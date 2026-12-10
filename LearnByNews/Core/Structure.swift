@@ -46,6 +46,9 @@ struct Structure: Codable, Equatable {
     }
 }
 
+/// 화면 안쪽 뷰가 스크롤을 부탁할 때(object = 스크롤 대상 id). 덩어리 안 분석 칸의 머리가 화면 아래로 벗어났을 때 쓴다 (2026-12-10)
+extension Notification.Name { static let lbnScrollTo = Notification.Name("lbn.scrollTo") }
+
 /// 구조 상자 안 질문·답 (goni 2026-11-20 "그 컨텍스트에 대해 추가로 질문하고 답변도 볼 수 있게"). `POST /api/sentences/:id/ask {question}` 응답
 struct SentenceQA: Codable, Equatable, Identifiable { var id: String; var question: String; var answer: String; var createdAt: Int64?; var marks: [String]? }
 

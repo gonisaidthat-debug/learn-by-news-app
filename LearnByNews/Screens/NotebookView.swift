@@ -1036,6 +1036,10 @@ struct NotebookView: View {
                                        })
                 }
             }
+            // 안쪽 뷰의 스크롤 부탁(덩어리 안 분석 칸의 머리가 화면 아래로 벗어났을 때): 칸 머리가 화면 3/4 높이에 오도록만
+            .onReceive(NotificationCenter.default.publisher(for: .lbnScrollTo)) { n in
+                if let id = n.object as? String { withAnimation { proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.75)) } }
+            }
             .onChange(of: m.scrollTo) { _, t in
                 guard let t else { return }
                 withAnimation { proxy.scrollTo(t, anchor: t == "bottom" ? .bottom : .center) }
@@ -1154,6 +1158,7 @@ struct NotebookView: View {
                 onPhraseNote: { e, t in await m.setPhraseNote(x.id, e, t) },
                 onOpenPhrases: { pid in phrasesSheet = pid },
                 onStructure: { f in try await SyncManager.shared.structure(sentenceId: x.id, force: f) },
+                onSubStructure: { i, f in try await SyncManager.shared.subStructure(sentenceId: x.id, chunk: i, force: f) },
                 onAskSentence: { q in try await SyncManager.shared.askSentence(sentenceId: x.id, question: q) },
                 onDeleteQA: { qid in try await SyncManager.shared.deleteSentenceQA(sentenceId: x.id, qid: qid) }
             )

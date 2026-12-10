@@ -189,6 +189,8 @@ struct EntryView: View {
     var onOpenPhrases: ((String) -> Void)? = nil
     /// 문장 구조 분석(2026-11-20): 원문 줄 끝 "구조 분석" → 받는 중 "분석 중…" → 원문 줄 바로 아래 점선 상자, 다시 누르면 "구조 접기". force면 다시 분석
     var onStructure: ((Bool) async throws -> Structure)? = nil
+    /// 덩어리 한 번 더 분석(2026-12-10): (chunk, force) → subs 전체. 온라인 전용
+    var onSubStructure: ((Int, Bool) async throws -> [Structure.Sub])? = nil
     /// 구조 상자 안 질문·답(2026-11-20): 묻기(온라인에서만) · 문답 지우기
     var onAskSentence: ((String) async throws -> SentenceQA)? = nil
     var onDeleteQA: ((String) async throws -> Void)? = nil
@@ -269,7 +271,8 @@ struct EntryView: View {
                                       AppLog.shared.warn("structure", "qa marks rejected; reverted", ["sentence": s.id, "qid": qid, "error": error.localizedDescription])
                                       throw error
                                   }
-                              }, onMemo: { t in let r = try await SyncManager.shared.setStructureMemo(sentenceId: s.id, memo: t); structure?.memo = r })
+                              }, onMemo: { t in let r = try await SyncManager.shared.setStructureMemo(sentenceId: s.id, memo: t); structure?.memo = r },
+                              onSub: onSubStructure == nil ? nil : { i, f in structure?.subs = try await onSubStructure!(i, f) })
                     .padding(.vertical, 4)
             }
             if fb.grade == .skip {
@@ -589,21 +592,12 @@ struct StructureView: View {
         VStack(alignment: .leading, spacing: 8) {
             labeled("뼈대", st.skeleton, color: Theme.pencil).padding(.trailing, onClose == nil ? 0 : 22)
             // 덩어리 줄: 가로 묶음 우선, 안 되면 세로 묶음, 화살표는 한 색 (goni 2026-11-24, 웹 structureLayout.ts 포팅 — StructureDiagram)
+            // 긴 덩어리(6단어 이상)를 누르면 골라지고(노란 테) 그 줄 바로 아래 칸에 "구조 분석" 버튼이 나온다. 버튼을 눌러야 분석하고, 받아 둔 분석(✦)이 있으면 바로 편다. 한 번에 하나만, 한 단계만
+            // (goni 2026-12-10 "이 관계절도 한번 더 구조분석" → "위치를 좀 잘 잡아주면 좋겠고 눌렀다고 바로 분석하니 어리둥절해. 눌렀는데 눌른 표시도 안나와서")
             StructureDiagram(st: st, subMark: onSub == nil ? nil : { i in
                                  guard st.chunks.indices.contains(i), Structure.canSub(st.chunks[i]) else { return nil }
                                  return st.sub(for: i) != nil ? "✦\u{FE0E}" : "▾\u{FE0E}"
-                             }, subOn: subAt, onTapChunk: { i in openSub(i) })
-            // 긴 덩어리를 누르면 그 안을 한 번 더 분석해 도식 바로 아래(덩어리 설명 위)에 들여 쓴 상자로 (goni 2026-12-10 "이 관계절도 한번 더 구조분석"). 안쪽은 문답·메모·"내 번역은" 없음, 한 단계만
-            if let at = subAt {
-                VStack(alignment: .leading, spacing: 6) {
-                    if subBusy, st.sub(for: at) == nil { Text("이 덩어리 안을 분석하는 중… ✎\u{FE0E}").font(Theme.hand(18)).foregroundStyle(Theme.placeholder) }
-                    if let e = subErr { HStack(alignment: .firstTextBaseline, spacing: 10) { Text(e).redpen(size: 19); Tiny(title: "다시 시도", size: 18) { openSub(at, force: true) } } }
-                    if let sub = st.sub(for: at) {
-                        StructureView(st: Self.inner(sub), busy: subBusy, onAgain: { openSub(at, force: true) }, onClose: { subAt = nil }, showMemo: false)
-                    }
-                }
-                .padding(.leading, 14)
-            }
+                             }, slot: subAt.map { at in (at, AnyView(subSlot(at))) }, onTapChunk: { i in pickSub(i) })
             let noted = st.chunks.filter { !$0.note.isEmpty }
             if !noted.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
@@ -662,6 +656,16 @@ struct StructureView: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.paper.opacity(0.9)))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Theme.pencil))
+        .onChange(of: st.createdAt) { _, _ in subAt = nil; subErr = nil }   // 문장을 다시 분석하면 펼친 덩어리는 접는다
+        .task {
+            #if DEBUG
+            // 화면 확인용: LBN_AUTOSUB=<덩어리 번호> 이면 상자가 뜨자마자 그 덩어리를 누른다(고른 상태). =<번호>:go 이면 "구조 분석" 버튼까지 누른다
+            if let v = ProcessInfo.processInfo.environment["LBN_AUTOSUB"], onSub != nil, subAt == nil {
+                let p = v.split(separator: ":").map(String.init)
+                if let n = p.first.flatMap(Int.init) { pickSub(n); if p.count > 1, p[1] == "go", st.sub(for: n) == nil { runSub(n) } }
+            }
+            #endif
+        }
         .overlay(alignment: .topTrailing) {
             if let onClose { Tiny(title: "×", size: 22, action: onClose).padding(.horizontal, 10).padding(.top, 4).help("접기").accessibilityLabel("구조 접기") }
         }
@@ -683,17 +687,43 @@ struct StructureView: View {
             asking = false
         }
     }
-    /// 덩어리를 눌렀다: 같은 것을 다시 누르면 접기, 받아 둔 분석이 있으면 바로, 없으면(또는 force) 서버에
-    private func openSub(_ i: Int, force: Bool = false) {
-        guard let onSub, !subBusy, st.chunks.indices.contains(i), Structure.canSub(st.chunks[i]) else { return }
-        if !force, subAt == i { subAt = nil; subErr = nil; return }
-        subAt = i; subErr = nil
-        if !force, st.sub(for: i) != nil { return }
-        subBusy = true
+    /// 덩어리를 눌렀다: 골라지기만(분석은 버튼으로). 같은 것을 다시 누르면 접기, 다른 것을 누르면 칸이 옮겨 간다. 분석을 기다리는 중에는 못 옮긴다
+    private func pickSub(_ i: Int) {
+        guard onSub != nil, !subBusy, st.chunks.indices.contains(i), Structure.canSub(st.chunks[i]) else { return }
+        subErr = nil
+        subAt = subAt == i ? nil : i
+    }
+    /// "이 덩어리 안을 구조 분석" / 안쪽 "다시 분석 ↻"(force) / "다시 시도"
+    private func runSub(_ i: Int, force: Bool = false) {
+        guard let onSub, !subBusy else { return }
+        subBusy = true; subErr = nil
         Task {
             do { try await onSub(i, force) } catch { subErr = error.localizedDescription }   // 422 too_long도 문구만(나누기 버튼 없음)
             subBusy = false
         }
+    }
+    /// 도식 안에 끼우는 칸의 내용: 버튼 + × → "분석하는 중… ✎" → 안쪽 구조 상자(문답·메모·"내 번역은" 없음, 한 단계만). 칸 머리가 화면 아래로 벗어나 있으면 보일 만큼만 끌어올린다
+    @ViewBuilder
+    private func subSlot(_ at: Int) -> some View {
+        let sub = st.sub(for: at)
+        VStack(alignment: .leading, spacing: 6) {
+            Color.clear.frame(height: 1).id("lbn-sub-slot")
+                .background(GeometryReader { g in Color.clear.onAppear {
+                    let f = g.frame(in: .global)
+                    let winH = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.bounds.height ?? UIScreen.main.bounds.height
+                    if f.minY > winH - 160 { NotificationCenter.default.post(name: .lbnScrollTo, object: "lbn-sub-slot") }
+                } })
+            if sub == nil, !subBusy, subErr == nil {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Tiny(title: "이 덩어리 안을 구조 분석 ✦\u{FE0E}", color: Theme.ink, size: 18) { runSub(at) }
+                    Tiny(title: "×", size: 18) { subAt = nil }.help("접기")
+                }
+            }
+            if subBusy, sub == nil { Text("이 덩어리 안을 분석하는 중… ✎\u{FE0E}").font(Theme.hand(18)).foregroundStyle(Theme.placeholder) }
+            if let e = subErr { HStack(alignment: .firstTextBaseline, spacing: 10) { Text(e).redpen(size: 19); Tiny(title: "다시 시도", size: 18) { runSub(at, force: true) } } }
+            if let sub { StructureView(st: Self.inner(sub), busy: subBusy, onAgain: { runSub(at, force: true) }, onClose: { subAt = nil }, showMemo: false) }
+        }
+        .padding(.trailing, 2)
     }
     /// 안쪽 상자용: 덩어리 분석을 문장 분석 모양으로(시각은 그 분석의 것, 문답 없음)
     private static func inner(_ sub: Structure.Sub) -> Structure { var a = sub.analysis; a.createdAt = sub.createdAt; a.cached = true; a.qa = []; a.memo = nil; return a }
@@ -1016,7 +1046,8 @@ struct DrillRefLine: View {
             if let err { Text(err).font(Theme.hand(size - 4)).foregroundStyle(Theme.red) }
             // 기사 문장과 같은 구조 상자. 상자 안 문답·메모 없음, 아래 "다시 분석 ↻"
             if open, let st, let drillId {
-                StructureView(st: st, busy: busy, onAgain: { Task { await load(drillId, force: true) } }, onClose: { open = false }, showMemo: false)
+                StructureView(st: st, busy: busy, onAgain: { Task { await load(drillId, force: true) } }, onClose: { open = false }, showMemo: false,
+                              onSub: { i, f in let subs = try await SyncManager.shared.drillSubStructure(id: drillId, chunk: i, force: f); self.st?.subs = subs; if let s = self.st { DrillStructureCache.put(drillId, s) } })
             }
         }
         .task {

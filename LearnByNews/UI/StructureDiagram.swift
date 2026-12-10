@@ -9,18 +9,31 @@ import UIKit
 /// 상자 자리를 실제로 재 가며 배치해야 해서 SwiftUI 레이아웃에 맡기지 않고 폭을 재서 직접 놓는다(UIFont로 글자 폭 측정). 폭이 바뀌면 처음부터 다시
 struct StructureDiagram: View {
     var st: Structure
-    /// 덩어리 한 번 더 분석(2026-12-10): subMark(i) = 역할 이름 뒤 표시("▾" 누를 수 있음 / "✦" 받아 둔 분석 있음 / nil), subOn = 펼친 덩어리(노랗게), onTapChunk = 표시가 있는 덩어리를 눌렀다
+    /// 덩어리 한 번 더 분석(2026-12-10, goni "이 관계절도 한번 더 구조분석"): subMark(i) = 역할 이름 뒤 표시("▾" 누를 수 있음 / "✦" 받아 둔 분석 있음 / nil),
+    /// slot = 누른 덩어리(노란 바탕 + 노란 테)와 그 줄 바로 아래에 끼우는 칸의 내용(한 줄을 통째로 차지, 뒤 줄은 밀려 내려간다. 왼쪽에 노란 세로줄), onTapChunk = 표시가 있는 덩어리를 눌렀다
     var subMark: ((Int) -> String?)? = nil
-    var subOn: Int? = nil
+    var slot: (at: Int, content: AnyView)? = nil
     var onTapChunk: ((Int) -> Void)? = nil
     @State private var width: CGFloat = 0
+    @State private var slotH: CGFloat = 0     // 칸 내용의 실제 높이 → 바뀌면 다시 놓고 다시 그린다
+    static let slotColor = Color(hex: 0xE0B030)
     var body: some View {
         // 표시(▾·✦)는 역할 글자에 붙여 재고 놓는다(상자 폭에 들어가게)
         let chunks = st.chunks.enumerated().map { i, c in var c = c; if let m = subMark?(i) { c.role += " " + m }; return c }
-        let layout = width > 0 ? StructureLayout.make(chunks: chunks, rawGroups: st.groups ?? [], rawLinks: st.links ?? [], width: width) : nil
+        let layout = width > 0 ? StructureLayout.make(chunks: chunks, rawGroups: st.groups ?? [], rawLinks: st.links ?? [], width: width, slot: slot.map { ($0.at, max(24, slotH)) }) : nil
         ZStack(alignment: .topLeading) {
             if let layout {
                 Canvas { ctx, _ in layout.paint(ctx) }.allowsHitTesting(false)
+                if let slot, let r = layout.slotRect {
+                    HStack(alignment: .top, spacing: 0) {
+                        Rectangle().fill(Self.slotColor).frame(width: 3)
+                        slot.content.padding(.leading, 10).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(width: r.width, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { g in Color.clear.onAppear { slotH = g.size.height }.onChange(of: g.size.height) { _, h in slotH = h } })
+                    .offset(x: r.minX, y: r.minY)
+                }
                 ForEach(Array(layout.boxes.enumerated()), id: \.offset) { i, b in
                     VStack(alignment: .center, spacing: 1) {
                         Text(b.text).font(Theme.print(layout.fs)).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
@@ -28,11 +41,12 @@ struct StructureDiagram: View {
                     }
                     .padding(.horizontal, layout.pad).padding(.top, 2).padding(.bottom, 6)
                     .frame(width: b.rect.width, height: b.rect.height)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(subOn == i ? Color(hex: 0xF5C842).opacity(0.28) : Color.black.opacity(0.025)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(slot?.at == i ? Color(hex: 0xF5C842).opacity(0.4) : Color.black.opacity(0.025)))
                     .overlay(alignment: .bottom) { Rectangle().fill(Structure.color(b.role)).frame(height: 3).clipShape(RoundedRectangle(cornerRadius: 1.5)) }
+                    .overlay { if slot?.at == i { RoundedRectangle(cornerRadius: 6).strokeBorder(Self.slotColor, lineWidth: 2) } }   // 누른 덩어리: 노란 테 (goni "눌렀는데 눌른 표시도 안나와서")
                     .contentShape(Rectangle())
                     .onTapGesture { if subMark?(i) != nil { onTapChunk?(i) } }
-                    .help(b.note + (subMark?(i) != nil ? " · 누르면 이 덩어리 안을 한 번 더 분석한다" : ""))
+                    .help(b.note + (subMark?(i) != nil ? " · 누르면 이 덩어리 안을 한 번 더 분석할 수 있다" : ""))
                     .offset(x: b.rect.minX, y: b.rect.minY)
                 }
             }
@@ -51,6 +65,7 @@ struct StructureLayout {
     fileprivate struct Line { var path: Path; var color: Color; var width: CGFloat; var head: Path? }
     fileprivate struct Label { var text: String; var at: CGPoint; var color: Color; var font: UIFont; var vertical: Bool }   // at = 가로 라벨은 (가운데 x, 기준선 y), 세로 라벨은 (열 가운데 x, 위 y)
     var boxes: [Box] = []
+    var slotRect: CGRect?     // 펼친 칸(덩어리 안 분석) 자리: 누른 덩어리가 있는 줄 바로 아래, 그 줄 폭 전체
     var fs: CGFloat = 17
     var roleFs: CGFloat = 14
     var pad: CGFloat = 8
@@ -85,10 +100,11 @@ struct StructureLayout {
 
     private struct G: Hashable { var id: Int; var from: Int; var to: Int; var label: String }
     private indirect enum Atom { case chunk(Int, CGFloat, CGFloat); case unit(G, CGFloat); case vgroup(G, [Atom], CGFloat) }   // chunk(i, 폭, 높이) / unit(묶음, 폭) / vgroup(묶음, 안, 자연 폭)
-    private struct Placed { var rects: [Int: CGRect] = [:]; var vrects: [Int: CGRect] = [:]; var height: CGFloat = 0 }
+    private struct Placed { var rects: [Int: CGRect] = [:]; var vrects: [Int: CGRect] = [:]; var slot: CGRect? = nil; var height: CGFloat = 0 }
 
     // MARK: 만들기
-    static func make(chunks: [Structure.Chunk], rawGroups: [Structure.Group], rawLinks: [Structure.Link], width: CGFloat) -> StructureLayout {
+    /// slot: (누른 덩어리 번호, 칸 높이) — 그 덩어리가 놓인 줄 끝에 한 줄짜리 칸을 끼운다(세로 묶음 안이면 그 들여쓰기 안). 화살표·괄호는 칸을 가로지르지 않는다
+    static func make(chunks: [Structure.Chunk], rawGroups: [Structure.Group], rawLinks: [Structure.Link], width: CGFloat, slot: (at: Int, height: CGFloat)? = nil) -> StructureLayout {
         var out = StructureLayout()
         let n = chunks.count
         let W = width - 2 * PAD
@@ -164,14 +180,17 @@ struct StructureLayout {
 
         // 4. 배치 (flex-wrap과 같은 규칙). fullLine에 든 세로 묶음은 한 줄을 통째로, 아니면 앞 덩어리 옆 남은 폭을 다 쓴다
         func place(_ items: [Atom], x0: CGFloat, y0: CGFloat, width: CGFloat, fullLine: Set<Int>, into p: inout Placed) -> CGFloat {
-            var x = x0, y = y0, rowH: CGFloat = 0
-            func newline() { y += rowH + rowGap; x = x0; rowH = 0 }
+            var x = x0, y = y0, rowH: CGFloat = 0, slotHere = false
+            // 누른 덩어리가 든 줄이 끝나면 그 아래(괄호 자리 다음)에 칸을 끼우고 줄 높이에 더한다 → 뒤 줄이 밀려 내려간다
+            func endRow() { if slotHere, let s = slot { let sy = y + rowH + 8; p.slot = CGRect(x: x0, y: sy, width: width, height: s.height); rowH += 8 + s.height; slotHere = false } }
+            func newline() { endRow(); y += rowH + rowGap; x = x0; rowH = 0 }
             for a in items {
                 switch a {
                 case .chunk(let i, let w, let h):
                     if x > x0, x + w > x0 + width { newline() }
                     p.rects[i] = CGRect(x: x, y: y, width: w, height: h)
                     rowH = max(rowH, h + bracketBelow(i)); x += w + m.gap
+                    if slot?.at == i { slotHere = true }
                 case .unit(let g, let w):
                     if x > x0, x + w > x0 + width { newline() }
                     var cx = x, outer: CGFloat = 0
@@ -181,6 +200,7 @@ struct StructureLayout {
                         outer = max(outer, m.boxH + bracketBelow(k)); cx += cw + m.gap
                     }
                     rowH = max(rowH, outer); x += w + m.gap
+                    if let at = slot?.at, g.from <= at, at <= g.to { slotHere = true }
                 case .vgroup(let g, let kids, let nat):
                     let full = fullLine.contains(g.id)
                     if full, x > x0 { newline() }
@@ -189,10 +209,12 @@ struct StructureLayout {
                     var inner = Placed()
                     let h = place(kids, x0: x + INDENT, y0: y, width: vw - INDENT, fullLine: fullLine, into: &inner)
                     p.rects.merge(inner.rects) { $1 }; p.vrects.merge(inner.vrects) { $1 }
+                    if let s = inner.slot { p.slot = s }
                     p.vrects[g.id] = CGRect(x: x, y: y, width: vw, height: h)
                     rowH = max(rowH, h); x = x0 + width + m.gap   // 뒤 덩어리는 다음 줄로
                 }
             }
+            endRow()
             return y + rowH - y0
         }
         func layout(_ fullLine: Set<Int>) -> Placed { var p = Placed(); p.height = place(tree, x0: PAD, y0: TOP, width: W, fullLine: fullLine, into: &p); return p }
@@ -218,6 +240,10 @@ struct StructureLayout {
         func rowDepth(_ row: Int) -> CGFloat { max(2, (0..<n).filter { rowOf(rects[$0]) == row }.map(bracketBelow).max() ?? 0) }
         var lines: [Line] = [], labels: [Label] = []
         var taken: [CGRect] = rects.map { CGRect(x: $0.l, y: $0.t, width: $0.r - $0.l, height: $0.b - $0.t) }
+        // 펼친 칸: 라벨이 피하고, 그 칸을 사이에 둔 이웃 줄 화살표는 칸을 가로지르지 않게 가장자리로 돈다
+        if let s = placed.slot { taken.append(s) }
+        let slotRow: Int = placed.slot.map { s in tops.filter { $0 < s.minY }.count - 1 } ?? -1
+        func overSlot(_ a: Int, _ b: Int) -> Bool { slotRow >= 0 && min(a, b) <= slotRow && slotRow < max(a, b) }
         func hits(_ b: CGRect) -> Bool { taken.contains { b.minX < $0.maxX + 2 && $0.minX < b.maxX + 2 && b.minY < $0.maxY && $0.minY < b.maxY } }
         func labelBox(_ t: String, _ x: CGFloat, _ y: CGFloat) -> CGRect {
             let w = textWidth(t, labelFont); let f = labelFont
@@ -386,8 +412,8 @@ struct StructureLayout {
                 let hp: [CGPoint] = left ? [CGPoint(x: rx, y: Hh.mid), CGPoint(x: Hh.l, y: Hh.mid)] : [CGPoint(x: rx, y: under(Hh)), CGPoint(x: Hh.x, y: under(Hh)), CGPoint(x: Hh.x, y: Hh.bot)]
                 arrowLine(toH ? sp + hp : hp.reversed() + sp.reversed())
                 pending.append(left ? (max(15, rx + 8), (sp[sp.count - 1].y + Hh.mid) / 2 + 4, text) : ((rx + Hh.x) / 2, under(Hh) + 13, text))
-            } else if abs(A.row - B.row) >= 2 {
-                // 두 줄 넘게 떨어짐: 오른쪽 가장자리로 돈다. 줄 끝 덩어리는 옆구리에서 바로 나가고 들어온다
+            } else if abs(A.row - B.row) >= 2 || overSlot(A.row, B.row) {
+                // 두 줄 넘게 떨어짐(또는 사이에 펼친 칸이 있음): 오른쪽 가장자리로 돈다. 줄 끝 덩어리는 옆구리에서 바로 나가고 들어온다
                 let rx = railR - 4 * CGFloat(laneR); laneR += 1
                 let up = A.row > B.row
                 var pts: [CGPoint] = []
@@ -445,6 +471,7 @@ struct StructureLayout {
         out.lines = lines.map { Line(path: $0.path.applying(shift), color: $0.color, width: $0.width, head: $0.head?.applying(shift)) }
         out.labels = labels.map { var l = $0; l.at.y += dy; return l }
         out.boxes = (0..<n).map { Box(text: chunks[$0].text, role: chunks[$0].role, note: chunks[$0].note, rect: placed.rects[$0]!.offsetBy(dx: 0, dy: dy)) }
+        out.slotRect = placed.slot?.offsetBy(dx: 0, dy: dy)
         out.height = above + placed.height + below
         return out
     }
