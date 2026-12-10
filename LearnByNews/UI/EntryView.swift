@@ -166,6 +166,8 @@ struct EntryView: View {
     var onRelated: ((String?, String?, String?, String?) async -> [Related])?
     var onAddLink: ((Highlight, Related) async -> Void)?
     var onRemoveLink: ((Highlight, HighlightLink) async -> Void)?
+    /// 첨삭 설명 속 따옴표 친 영어를 누르면 표현장에(2026-12-10): (지적, 표현 글자, 설명에 바로 붙어 있던 뜻 또는 nil). nil이면 서버가 Claude에게 한 줄 뜻
+    var onPattern: ((Issue, String, String?) async throws -> Void)? = nil
     /// 붙여 둔 표현(포스트잇·빨간 펜 지적)에서 엮기 (goni 2026-11-18). 후보 찾기는 onRelated 공용
     var onAddPhraseLink: ((Phrase, Related) async -> Void)?
     var onRemovePhraseLink: ((Phrase, HighlightLink) async -> Void)?
@@ -198,6 +200,8 @@ struct EntryView: View {
     @State private var tryExpr: Expression?
     @State private var linkingPhrase: String?     // "엮기"가 열린 표현(표현장 id)
     @State private var moreOpen = false           // 동작 줄 ⋯ (앞/뒤와 합치기)
+    @State private var patternBusy: String?       // 첨삭 설명 속 패턴 "붙이는 중…"(표현 글자)
+    @State private var patternErr: [Int: String] = [:]   // 지적 번호 → 못 붙인 이유
 
     var body: some View {
         let a = s.attempt!
@@ -324,6 +328,47 @@ struct EntryView: View {
 
     /// 표현장 ↗ 대상: 그 문장의 같은 글자 표현(없으면 공책의 같은 글자 아무 표현)
     private func phraseId(_ e: Expression) -> String? { savedPhrases.first { $0.phrase == e.phrase }?.id }
+
+    /// 첨삭 설명 " (why)" — 따옴표 친 영어는 링크(lbn://pat/<조각 번호>). 지적 구절과 같은 것은 줄 끝 "표현장에 ＋"가 맡으므로 그냥 글자.
+    /// 안 붙은 것: 점선 밑줄 + 작은 "＋"(누르는 중엔 "붙이는 중…"). 붙은 것: 초록 + "✓". 실패하면 줄 끝에 연필색으로 이유
+    private func whyText(_ i: Issue, index: Int) -> Text {
+        let color = Color(hex: 0xC0565A)
+        func run(_ s: String, size: CGFloat = 19, color: Color = color) -> AttributedString { var a = AttributedString(s); a.font = Theme.hand(size); a.foregroundColor = color; return a }
+        guard !i.why.isEmpty else { return Text("") }
+        guard onPattern != nil else { return Text(run(" (\(i.why))")) }
+        let src = i.source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var out = run(" (")
+        for (k, p) in WhyPatterns.parts(i.why).enumerated() {
+            switch p {
+            case .text(let t): out += run(t)
+            case .quoted(let quoted, let text, _):
+                if text.lowercased() == src { out += run(quoted); continue }
+                let saved = savedPhrases.contains { $0.phrase == text }
+                let c = saved ? Theme.grade(.A) : color
+                var q = run(quoted, color: c)
+                q.link = WhyPatterns.url(k)
+                q.underlineStyle = Text.LineStyle(pattern: saved ? .solid : .dot, color: c)
+                var mark = run(saved ? "✓\u{FE0E}" : patternBusy == text ? " 붙이는 중…" : "＋", size: 15, color: c)
+                mark.link = q.link
+                out += q + mark
+            }
+        }
+        out += run(")")
+        if let e = patternErr[index] { out += run(" 못 붙였다: \(e)", size: 17, color: Theme.pencil) }
+        return Text(out)
+    }
+    /// 설명 속 패턴을 눌렀다: 붙은 것이면 표현장에서 보여 주기만(떼지 않는다), 아니면 붙인다(뜻이 설명에 있으면 그대로, 없으면 서버가 Claude에게)
+    private func tapPattern(_ i: Issue, index: Int, part k: Int) {
+        let parts = WhyPatterns.parts(i.why)
+        guard parts.indices.contains(k), case .quoted(_, let text, let meaning) = parts[k], let onPattern else { return }
+        if let sp = savedPhrases.first(where: { $0.phrase == text }) { if !SyncManager.isTemp(sp.id) { onOpenPhrases?(sp.id) }; return }
+        guard patternBusy == nil else { return }
+        patternBusy = text; patternErr[index] = nil
+        Task {
+            do { try await onPattern(i, text, meaning) } catch { patternErr[index] = error.localizedDescription }
+            patternBusy = nil
+        }
+    }
     /// 붙여 둔 표현의 "↗ 엮은 것"(풀기 ×) · "← 다시 본 곳" 줄 (형광펜과 같은 줄)
     @ViewBuilder
     private func phraseLinkLines(_ sp: Phrase) -> some View {
@@ -409,7 +454,7 @@ struct EntryView: View {
         ForEach(revoked) { rv in
             Text("⟲\u{FE0E} 습득 완료 취소 · \(rv.phrase) — 이 문장에서 틀려서 표현장에 다시 보인다").font(Theme.hand(18)).foregroundStyle(Theme.red)
         }
-        ForEach(Array(fb.issues.enumerated()), id: \.offset) { _, i in
+        ForEach(Array(fb.issues.enumerated()), id: \.offset) { idx, i in
             // 빨간 펜으로 지적된 표현도 표현장에 붙여 응용에서 연습할 수 있다 (goni 2026-11-17 "빨간색으로 알려준 표현도 공부하고 싶은데"). 포스트잇과 같은 경로(POST/DELETE phrases)
             let src = i.source.trimmingCharacters(in: .whitespacesAndNewlines)
             let sp = src.isEmpty ? nil : savedPhrases.first { $0.phrase == src }
@@ -417,8 +462,23 @@ struct EntryView: View {
             let e = Expression(phrase: src, meaning: i.meaning)
             // 같은 표현이 포스트잇에도 있으면 엮기 줄은 포스트잇 쪽에서만 보여 준다
             let onSticky = fb.expressions.contains { $0.phrase == src }
-            (Text(i.source).underline(true, color: Theme.red) + Text(" →\u{FE0E} \(i.meaning)") + Text(i.why.isEmpty ? "" : " (\(i.why))").font(Theme.hand(19)).foregroundColor(Color(hex: 0xC0565A)))
+            // 설명 속 따옴표 친 영어('not about A as much as B')는 점선 밑줄 + ＋ 링크 → 누르면 표현장에 (goni 2026-12-10). 붙은 것은 초록 ✓ → 표현장에서 보여 주기만
+            (Text(i.source).underline(true, color: Theme.red) + Text(" →\u{FE0E} \(i.meaning)") + whyText(i, index: idx))
                 .redpen()
+                .tint(Color(hex: 0xC0565A))
+                .environment(\.openURL, OpenURLAction { url in
+                    guard let k = WhyPatterns.index(url) else { return .systemAction }
+                    tapPattern(i, index: idx, part: k); return .handled
+                })
+                .task {
+                    #if DEBUG
+                    // 화면 확인용: LBN_AUTOPATTERN=<n> 이면 첫 지적의 설명에서 n번째(1부터) 누를 수 있는 따옴표 글자를 바로 누른다
+                    if idx == 0, let n = ProcessInfo.processInfo.environment["LBN_AUTOPATTERN"].flatMap(Int.init), onPattern != nil {
+                        let ks = WhyPatterns.parts(i.why).enumerated().compactMap { k, p -> Int? in if case .quoted(_, let t, _) = p, t.lowercased() != src.lowercased() { return k }; return nil }
+                        if ks.indices.contains(n - 1) { tapPattern(i, index: idx, part: ks[n - 1]) }
+                    }
+                    #endif
+                }
             if !src.isEmpty {
                 // 버튼은 지적 글 아래에 (글 옆에 두면 글이 좁아져 줄이 늘어난다). 버튼이 늘어 한 줄에 안 들어가면 다음 줄로
                 FlowLayout(spacing: 14) {

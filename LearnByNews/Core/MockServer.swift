@@ -32,7 +32,7 @@ final class MockServer: URLProtocol {
         let env = ProcessInfo.processInfo.environment
         let slow = env["LBN_AUTOSUBMIT"] != nil ? 8.0 : 1.5
         let slowDrill = (env["LBN_AUTOANSWER"] != nil || env["LBN_AUTOTRY"] != nil) ? 8.0 : 1.5   // 응용 채점(멈추기 확인용)
-        let delay: Double = (path.hasSuffix("/attempts") && body["skip"] == nil) ? slow : (path.hasSuffix("/answer") || path.hasSuffix("/drills/free")) ? slowDrill : path.hasSuffix("/review") ? 2 : path.hasSuffix("/structure") ? 2.5 : path.hasSuffix("/qa") ? 2 : (path.hasSuffix("/marks") && env["LBN_AUTOMARK"] == "2") ? 8 : 0.15
+        let delay: Double = (path.hasSuffix("/attempts") && body["skip"] == nil) ? slow : (path.hasSuffix("/answer") || path.hasSuffix("/drills/free")) ? slowDrill : path.hasSuffix("/review") ? 2 : path.hasSuffix("/structure") ? 2.5 : path.hasSuffix("/qa") ? 2 : path.hasSuffix("/pattern") ? 2 : (path.hasSuffix("/marks") && env["LBN_AUTOMARK"] == "2") ? 8 : 0.15
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
             Self.lock.lock()
             let (code, json) = Self.state.handle(method: method, path: path, query: query, body: body)
@@ -86,7 +86,7 @@ struct MockState {
             ["id": "a1", "title": "Fed holds rates steady as inflation cools", "source": "https://example.com/fed", "created_at": now - 86_400_000],
             ["id": "a2", "title": "Seoul to expand bike lanes along Han River", "source": "", "created_at": now - 3 * 86_400_000],
         ]
-        let f1 = fb("B", issues: [["source": "held rates steady", "mine": "금리를 유지했다", "meaning": "금리를 동결했다", "why": "경제 기사에서는 '동결'이 관용 표현"]],
+        let f1 = fb("B", issues: [["source": "held rates steady", "mine": "금리를 유지했다", "meaning": "금리를 동결했다", "why": "경제 기사에서는 '동결'이 관용 표현. 'hold steady'는 '변동 없이 유지하다'라는 뜻이고, 'keep rates on hold'도 같은 말이다. 'held rates steady'는 과거형"]],
                     ref: "연준은 수요일 기준금리를 동결하며 물가 상승세가 계속 둔화하고 있다고 밝혔다.",
                     expr: [["phrase": "hold rates steady", "meaning": "금리를 동결하다"], ["phrase": "cool", "meaning": "(물가 등이) 둔화하다"]])
         let f2 = fb("A", ref: "파월 의장은 위원회가 서두르지 않는다고 말했다.", expr: [["phrase": "in no hurry", "meaning": "서두르지 않는"]])
@@ -193,7 +193,7 @@ struct MockState {
     private func sents(of aid: String) -> [[String: Any]] { sentences.filter { $0["article_id"] as? String == aid }.sorted { ($0["idx"] as! Int) < ($1["idx"] as! Int) } }
 
     mutating func handle(method: String, path: String, query: String, body: [String: Any]) -> (Int, Any) {
-        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain"]
+        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain", "pattern"]
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
@@ -405,6 +405,17 @@ struct MockState {
             let a = articles.first { $0["id"] as? String == body["article_id"] as? String }
             let seq = (phrases.compactMap { $0["seq"] as? Int }.max() ?? 0) + 1   // 붙인 순서 번호: MAX+1
             let p: [String: Any] = ["id": nextId("p"), "phrase": body["phrase"] ?? "", "meaning": body["meaning"] ?? "", "seq": seq, "sentence_id": sid, "article_id": body["article_id"] ?? "", "created_at": Date().ms, "sentence_text": s?["text"] ?? "", "article_title": a?["title"] ?? "", "mastered_at": NSNull()]
+            phrases.append(p); return (200, p)
+        case "POST /api/sentences/:id/pattern":
+            // 첨삭 설명 속 패턴을 표현장에(2026-12-10): 없는 문장 404, 빈·120자 초과 400, 같은 문장·같은 표현이 있으면 그것(Claude 없이), 아니면 모의 한 줄 뜻으로 새 표현(2초 늦음)
+            let phrase = (body["phrase"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let s = sentences.first(where: { $0["id"] as? String == id }) else { return (404, ["error": "문장을 찾을 수 없습니다"]) }
+            if phrase.isEmpty || phrase.count > 120 { return (400, ["error": "표현이 올바르지 않습니다"]) }
+            if let dup = phrases.first(where: { $0["sentence_id"] as? String == id && $0["phrase"] as? String == phrase }) { return (200, dup) }
+            let aid = s["article_id"] as? String ?? ""
+            let a = articles.first { $0["id"] as? String == aid }
+            let seq = (phrases.compactMap { $0["seq"] as? Int }.max() ?? 0) + 1
+            let p: [String: Any] = ["id": nextId("p"), "phrase": phrase, "meaning": "(모의 뜻) \(phrase) — 첨삭 설명에서", "seq": seq, "sentence_id": id, "article_id": aid, "created_at": Date().ms, "sentence_text": s["text"] ?? "", "article_title": a?["title"] ?? "", "mastered_at": NSNull()]
             phrases.append(p); return (200, p)
         case "DELETE /api/phrases/:id":
             phrases.removeAll { $0["id"] as? String == id }

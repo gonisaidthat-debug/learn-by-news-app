@@ -140,6 +140,13 @@ final class DoneModel: ObservableObject {
         do { try await SyncManager.shared.deletePhrase(id: p.id); d.phrases.removeAll { $0.id == p.id }; data = d; AppLog.shared.info("done", "phrase unpinned", ["id": p.id]) }
         catch { AppLog.shared.warn("done", "unpin failed: \(error.localizedDescription)") }
     }
+    /// 첨삭 설명 속 따옴표 친 패턴을 표현장에(2026-12-10): 뜻이 설명에 있으면 그대로, 없으면 서버가 Claude에게. 받은 표현을 이 기사 표현에 더한다(실패는 그 줄이 보여 준다)
+    func savePattern(_ sid: String, phrase: String, meaning: String?, issue: Issue) async throws {
+        guard var d = data else { return }
+        let p = try await SyncManager.shared.savePattern(phrase, meaning: meaning, issue: issue, sentenceId: sid, articleId: d.id, articleTitle: d.title, sentenceText: d.sentences.first { $0.id == sid }?.text)
+        if !d.phrases.contains(where: { $0.id == p.id }) { d.phrases.append(p) }
+        data = d
+    }
     func togglePhrase(_ sid: String, _ e: Expression) async {
         guard var d = data else { return }
         do {
@@ -424,6 +431,7 @@ struct DoneView: View {
                                 onRelated: { sp, q, es, ex in await m.related(span: sp, q: q, excludeSentence: es, exclude: ex) },
                                 onAddLink: { h, r in await m.addLink(h, r) },
                                 onRemoveLink: { h, l in await m.removeLink(h, l) },
+                                onPattern: { i, t, mg in try await m.savePattern(s.id, phrase: t, meaning: mg, issue: i) },
                                 onAddPhraseLink: { p, r in await m.addPhraseLink(p, r) },
                                 onRemovePhraseLink: { p, l in await m.removePhraseLink(p, l) },
                                 onOpenSentence: { aid, sid in openSentence(aid, sid) },

@@ -160,6 +160,9 @@ final class API {
         try await send("POST", "/api/phrases", body: PhraseBody(phrase: e.phrase, meaning: e.meaning, sentenceId: sentenceId, articleId: articleId))
     }
     func deletePhrase(_ id: String) async throws { let _: OK = try await send("DELETE", "/api/phrases/\(id)") }
+    /// 첨삭 설명 속 패턴을 표현장에(2026-12-10): 뜻이 설명에 바로 없을 때. 서버가 Claude에게 한 줄 뜻을 받아 붙여 Phrase를 돌려준다(같은 문장·같은 표현이 있으면 그것, 비었거나 120자 초과 400, 상한 429)
+    struct PatternBody: Encodable { var phrase: String; var source: String; var meaning: String; var why: String }
+    func sentencePattern(_ sentenceId: String, body: PatternBody) async throws -> Phrase { try await send("POST", "/api/sentences/\(sentenceId)/pattern", body: body) }
     /// 표현장 시험 카드: 습득 완료 아닌 표현 전부 + 기록(last_correct·tries·wrong)
     func phraseTest() async throws -> [PhraseTestItem] { try await send("GET", "/api/phrases/test") }
     struct StructureBody: Encodable { var force: Bool }

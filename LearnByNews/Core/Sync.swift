@@ -689,6 +689,16 @@ final class SyncManager: ObservableObject {
         return temp
     }
 
+    /// 첨삭 설명 속 패턴 붙이기(2026-12-10): 뜻이 설명에 바로 붙어 있으면 포스트잇과 같은 길(POST /api/phrases, 오프라인이면 큐),
+    /// 없으면 온라인에서만 POST /api/sentences/:id/pattern(서버가 Claude에게 한 줄 뜻). 실패하면 그대로 던진다(다른 길로 넘어가지 않음)
+    func savePattern(_ phrase: String, meaning: String?, issue: Issue, sentenceId: String, articleId: String, articleTitle: String?, sentenceText: String?) async throws -> Phrase {
+        if let meaning { return try await savePhrase(Expression(phrase: phrase, meaning: meaning), sentenceId: sentenceId, articleId: articleId, articleTitle: articleTitle, sentenceText: sentenceText) }
+        guard Connectivity.shared.isOnline, !Self.isTemp(sentenceId) else { throw APIError.network("연결되면 붙일 수 있다") }
+        let p = try await API.shared.sentencePattern(sentenceId, body: .init(phrase: phrase, source: issue.source, meaning: issue.meaning, why: issue.why))
+        Cache.shared.upsertPhrase(p)
+        return p
+    }
+
     /// 포스트잇 떼기: 임시 id면 큐의 저장만 취소, 아니면 서버 삭제(오프라인이면 큐)
     func deletePhrase(id: String) async throws {
         Cache.shared.removePhrase(id: id)
