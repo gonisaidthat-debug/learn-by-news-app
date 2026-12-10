@@ -9,22 +9,30 @@ import UIKit
 /// 상자 자리를 실제로 재 가며 배치해야 해서 SwiftUI 레이아웃에 맡기지 않고 폭을 재서 직접 놓는다(UIFont로 글자 폭 측정). 폭이 바뀌면 처음부터 다시
 struct StructureDiagram: View {
     var st: Structure
+    /// 덩어리 한 번 더 분석(2026-12-10): subMark(i) = 역할 이름 뒤 표시("▾" 누를 수 있음 / "✦" 받아 둔 분석 있음 / nil), subOn = 펼친 덩어리(노랗게), onTapChunk = 표시가 있는 덩어리를 눌렀다
+    var subMark: ((Int) -> String?)? = nil
+    var subOn: Int? = nil
+    var onTapChunk: ((Int) -> Void)? = nil
     @State private var width: CGFloat = 0
     var body: some View {
-        let layout = width > 0 ? StructureLayout.make(chunks: st.chunks, rawGroups: st.groups ?? [], rawLinks: st.links ?? [], width: width) : nil
+        // 표시(▾·✦)는 역할 글자에 붙여 재고 놓는다(상자 폭에 들어가게)
+        let chunks = st.chunks.enumerated().map { i, c in var c = c; if let m = subMark?(i) { c.role += " " + m }; return c }
+        let layout = width > 0 ? StructureLayout.make(chunks: chunks, rawGroups: st.groups ?? [], rawLinks: st.links ?? [], width: width) : nil
         ZStack(alignment: .topLeading) {
             if let layout {
                 Canvas { ctx, _ in layout.paint(ctx) }.allowsHitTesting(false)
-                ForEach(Array(layout.boxes.enumerated()), id: \.offset) { _, b in
+                ForEach(Array(layout.boxes.enumerated()), id: \.offset) { i, b in
                     VStack(alignment: .center, spacing: 1) {
                         Text(b.text).font(Theme.print(layout.fs)).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
                         Text(b.role).font(Theme.hand(layout.roleFs)).foregroundStyle(Structure.color(b.role))
                     }
                     .padding(.horizontal, layout.pad).padding(.top, 2).padding(.bottom, 6)
                     .frame(width: b.rect.width, height: b.rect.height)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.025)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(subOn == i ? Color(hex: 0xF5C842).opacity(0.28) : Color.black.opacity(0.025)))
                     .overlay(alignment: .bottom) { Rectangle().fill(Structure.color(b.role)).frame(height: 3).clipShape(RoundedRectangle(cornerRadius: 1.5)) }
-                    .help(b.note)
+                    .contentShape(Rectangle())
+                    .onTapGesture { if subMark?(i) != nil { onTapChunk?(i) } }
+                    .help(b.note + (subMark?(i) != nil ? " · 누르면 이 덩어리 안을 한 번 더 분석한다" : ""))
                     .offset(x: b.rect.minX, y: b.rect.minY)
                 }
             }

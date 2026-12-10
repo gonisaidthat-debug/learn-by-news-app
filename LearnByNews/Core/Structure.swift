@@ -23,6 +23,18 @@ struct Structure: Codable, Equatable {
     var cached: Bool?
     /// 구조 상자 안 문답(2026-11-20, 오래된 순). 서버 sentence_qa
     var qa: [SentenceQA]?
+    /// 덩어리 한 번 더 분석(2026-12-10, goni "이 관계절도 한번 더 구조분석"): text = 그 덩어리 글자(앞뒤 공백 뗀 것), analysis = 문장 분석과 같은 모양(mine ""). 없으면 필드 없음
+    struct Sub: Codable, Equatable { var text: String; var analysis: Structure; var createdAt: Int64 }
+    var subs: [Sub]?
+    /// 이보다 짧은 덩어리(공백으로 끊은 단어 수)는 한 번 더 분석하지 않는다 (서버와 같은 값)
+    static let subMinWords = 6
+    static func canSub(_ ch: Chunk) -> Bool { ch.text.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0.isWhitespace }).count >= subMinWords }
+    /// 덩어리 i의 받아 둔 분석: chunks[i].text(trim) == subs[].text
+    func sub(for i: Int) -> Sub? {
+        guard chunks.indices.contains(i) else { return nil }
+        let t = chunks[i].text.trimmingCharacters(in: .whitespaces)
+        return subs?.first { $0.text == t }
+    }
 
     /// 역할 이름 → 색 묶음 (웹 roleKind와 같은 규칙): 주어 파랑 / 동사·술어 빨강 / 목적·보어 초록 / 접속·관계·종속·조건·시간 보라 / 나머지 회색
     static func color(_ role: String) -> Color {
@@ -52,6 +64,7 @@ final class StructureStore {
     func remove(_ sentenceId: String) { map[sentenceId] = nil; save() }
     /// 문답을 저장본에 더하기 / 빼기 (서버가 받아 준 뒤)
     func addQA(_ sentenceId: String, _ q: SentenceQA) { guard var s = map[sentenceId] else { return }; s.qa = (s.qa ?? []) + [q]; map[sentenceId] = s; save() }
+    func setSubs(_ sentenceId: String, _ subs: [Structure.Sub]) { guard var s = map[sentenceId] else { return }; s.subs = subs; map[sentenceId] = s; save() }
     func setMemo(_ sentenceId: String, _ memo: String?) { guard var s = map[sentenceId] else { return }; s.memo = memo; map[sentenceId] = s; save() }
     func setMarks(_ sentenceId: String, _ qid: String, _ marks: [String]) { guard var s = map[sentenceId], let i = s.qa?.firstIndex(where: { $0.id == qid }) else { return }; s.qa?[i].marks = marks; map[sentenceId] = s; save() }
     func removeQA(_ sentenceId: String, _ qid: String) { guard var s = map[sentenceId] else { return }; s.qa = (s.qa ?? []).filter { $0.id != qid }; map[sentenceId] = s; save() }

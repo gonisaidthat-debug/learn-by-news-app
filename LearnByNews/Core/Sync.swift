@@ -580,6 +580,17 @@ final class SyncManager: ObservableObject {
         guard Connectivity.shared.isOnline else { throw APIError.network("지금은 오프라인 · 연결되면 분석") }
         return try await API.shared.drillStructure(id, force: force)
     }
+    /// 덩어리 한 번 더 분석(2026-12-10): 온라인에서만. 서버가 subs 전체를 돌려주니 기기 저장본도 통째로 갈아 끼운다
+    func subStructure(sentenceId: String, chunk: Int, force: Bool) async throws -> [Structure.Sub] {
+        guard Connectivity.shared.isOnline, !Self.isTemp(sentenceId) else { throw APIError.network("지금은 오프라인 · 연결되면 분석") }
+        let r = try await API.shared.subStructure(sentenceId, chunk: chunk, force: force)
+        StructureStore.shared.setSubs(sentenceId, r.subs)
+        return r.subs
+    }
+    func drillSubStructure(id: String, chunk: Int, force: Bool) async throws -> [Structure.Sub] {
+        guard Connectivity.shared.isOnline else { throw APIError.network("지금은 오프라인 · 연결되면 분석") }
+        return try await API.shared.drillSubStructure(id, chunk: chunk, force: force).subs
+    }
     /// 메모만 한 형광펜 설명 받기(2026-12-09): 온라인에서만(Claude 호출). 받은 설명은 기사 저장본에도 반영
     func explainHighlight(id: String) async throws -> HighlightAnswer {
         guard Connectivity.shared.isOnline, !Self.isTemp(id) else { throw APIError.network("연결되면 물어볼 수 있다") }

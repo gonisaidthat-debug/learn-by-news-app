@@ -179,6 +179,11 @@ final class API {
     /// 구조 분석 모아보기(2026-11-20): 분석한 문장 전부, 최근 분석 순(최대 1000). 본문은 structure(저장본)
     /// 참고 문장 구조 분석(2026-12-09): 채점된 응용의 feedback.reference를 기사 문장과 같은 모양으로. 응용 id로 저장돼 두 번째부터 cached. 404 없는 응용, 400 안 푼 문제
     func drillStructure(_ id: String, force: Bool) async throws -> Structure { try await send("POST", "/api/drills/\(id)/structure", body: StructureBody(force: force)) }
+    /// 덩어리 한 번 더 분석(2026-12-10): {chunk, force?} → {subs 전체, cached}. 404 분석 없음, 400 번호 틀림·짧음, 422 too_long
+    struct SubBody: Encodable { var chunk: Int; var force: Bool }
+    struct SubResult: Decodable { var subs: [Structure.Sub]; var cached: Bool? }
+    func subStructure(_ sentenceId: String, chunk: Int, force: Bool) async throws -> SubResult { try await send("POST", "/api/sentences/\(sentenceId)/structure/sub", body: SubBody(chunk: chunk, force: force)) }
+    func drillSubStructure(_ id: String, chunk: Int, force: Bool) async throws -> SubResult { try await send("POST", "/api/drills/\(id)/structure/sub", body: SubBody(chunk: chunk, force: force)) }
     func structures() async throws -> [StructureItem] { try await send("GET", "/api/structures") }
     struct QuestionBody: Encodable { var question: String }
     /// 구조 상자 안 질문(2026-11-20): 서버가 문장·분석·최신 번역·첨삭·이전 문답을 맥락으로 Claude 5~10초(하루 상한에 셈). 400 빈 질문, 404, 429

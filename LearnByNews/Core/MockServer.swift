@@ -32,7 +32,7 @@ final class MockServer: URLProtocol {
         let env = ProcessInfo.processInfo.environment
         let slow = env["LBN_AUTOSUBMIT"] != nil ? 8.0 : 1.5
         let slowDrill = (env["LBN_AUTOANSWER"] != nil || env["LBN_AUTOTRY"] != nil) ? 8.0 : 1.5   // 응용 채점(멈추기 확인용)
-        let delay: Double = (path.hasSuffix("/attempts") && body["skip"] == nil) ? slow : (path.hasSuffix("/answer") || path.hasSuffix("/drills/free")) ? slowDrill : path.hasSuffix("/review") ? 2 : path.hasSuffix("/structure") ? 2.5 : path.hasSuffix("/qa") ? 2 : path.hasSuffix("/pattern") ? 2 : (path.hasSuffix("/marks") && env["LBN_AUTOMARK"] == "2") ? 8 : 0.15
+        let delay: Double = (path.hasSuffix("/attempts") && body["skip"] == nil) ? slow : (path.hasSuffix("/answer") || path.hasSuffix("/drills/free")) ? slowDrill : path.hasSuffix("/review") ? 2 : path.hasSuffix("/structure") ? 2.5 : path.hasSuffix("/structure/sub") ? 2 : path.hasSuffix("/qa") ? 2 : path.hasSuffix("/pattern") ? 2 : (path.hasSuffix("/marks") && env["LBN_AUTOMARK"] == "2") ? 8 : 0.15
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
             Self.lock.lock()
             let (code, json) = Self.state.handle(method: method, path: path, query: query, body: body)
@@ -193,7 +193,7 @@ struct MockState {
     private func sents(of aid: String) -> [[String: Any]] { sentences.filter { $0["article_id"] as? String == aid }.sorted { ($0["idx"] as! Int) < ($1["idx"] as! Int) } }
 
     mutating func handle(method: String, path: String, query: String, body: [String: Any]) -> (Int, Any) {
-        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain", "pattern"]
+        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain", "pattern", "sub"]
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
@@ -433,6 +433,25 @@ struct MockState {
             var o = mockStructure(text, mine: s["attempt"] is [String: Any] ? "주어·동사는 바로 잡았지만 마지막 전치사구를 목적어에 걸어 읽었다. 첨삭의 지적도 그 자리다." : "", memo: structures[id]?["memo"])
             structures[id] = o
             return (200, qaOf(o))
+        case "POST /api/sentences/:id/structure/sub", "POST /api/drills/:id/structure/sub":
+            // 덩어리 한 번 더 분석(2026-12-10): 404 분석 없음, 400 번호 틀림·6단어 미만, 같은 글자가 있으면 그대로(cached), 아니면 모의 분석을 붙여 subs 전체(2초 늦음)
+            let isDrill = route.hasPrefix("POST /api/drills")
+            guard var st = isDrill ? drillStructures[id] : structures[id] else { return (404, ["error": "구조 분석을 먼저 받아야 합니다"]) }
+            let chunks = st["chunks"] as? [[String: Any]] ?? []
+            let text = ((body["chunk"] as? Int).flatMap { chunks.indices.contains($0) ? chunks[$0]["text"] as? String : nil } ?? "").trimmingCharacters(in: .whitespaces)
+            if text.isEmpty { return (400, ["error": "덩어리를 찾을 수 없습니다"]) }
+            if text.split(whereSeparator: { $0.isWhitespace }).count < 6 { return (400, ["error": "짧은 덩어리는 더 나눌 것이 없습니다"]) }
+            var subs = st["subs"] as? [[String: Any]] ?? []
+            if (body["force"] as? Bool) != true, subs.contains(where: { $0["text"] as? String == text }) { return (200, ["subs": subs, "cached": true]) }
+            var a = mockStructure(text, mine: "", memo: nil)
+            a["memo"] = nil; a["created_at"] = nil; a["cached"] = nil
+            a["skeleton"] = "(덩어리 안) " + (a["skeleton"] as? String ?? "")
+            a["reading"] = "이 덩어리는 앞의 동사에 걸린다. " + (a["reading"] as? String ?? "")
+            subs.removeAll { $0["text"] as? String == text }
+            subs.append(["text": text, "analysis": a, "created_at": Date().ms])
+            st["subs"] = subs
+            if isDrill { drillStructures[id] = st } else { structures[id] = st }
+            return (200, ["subs": subs, "cached": false])
         case "PUT /api/sentences/:id/qa/:id/marks":
             let qid = parts.count > 4 ? parts[4] : ""
             guard let i = sentenceQA.firstIndex(where: { $0["id"] as? String == qid && $0["sentence_id"] as? String == id }) else { return (404, ["error": "없는 문답"]) }
@@ -830,7 +849,7 @@ struct MockState {
 func mockStructure(_ text: String, mine: String, memo: Any?) -> [String: Any] {
     // 단어를 넷으로 끊어 역할을 붙인 모의 분석 (화면 확인용)
     let words = text.split(separator: " ").map(String.init)
-    let n = max(1, words.count / 4)
+    let n = max(1, words.count / 5)   // 넷으로 끊되 마지막 덩어리가 길게(6단어 이상이면 "한 번 더 분석"을 누를 수 있다, 2026-12-10)
     let cuts = [Array(words[0..<min(n, words.count)]), Array(words[min(n, words.count)..<min(2*n, words.count)]), Array(words[min(2*n, words.count)..<min(3*n, words.count)]), Array(words[min(3*n, words.count)...])]
     let roles = ["주어", "동사", "목적어", "전치사구(시간)"]
     let notes = ["문장의 주체", "주어의 동작 — 과거형", "동사가 받는 대상", "앞 전체를 꾸미는 때 표시 — 한국어에서는 맨 앞으로"]

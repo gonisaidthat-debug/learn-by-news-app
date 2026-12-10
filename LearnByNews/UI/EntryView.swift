@@ -574,7 +574,12 @@ struct StructureView: View {
     var onMarks: ((String, [String]) async throws -> Void)? = nil   // 답에 밑줄 (qid, 목록 통째)
     var showMemo = true                                              // 구조 목록은 목록 줄에 메모가 있어 상자 안엔 안 그린다
     var onMemo: ((String) async throws -> Void)? = nil              // 내 메모 한 줄 저장 (빈 문자열이면 지움)
+    /// 덩어리 한 번 더 분석(2026-12-10): (chunk, force) → 받아서 st.subs를 갈아 끼운다. nil이면 덩어리를 누를 수 없다(안쪽 상자는 nil → 한 단계만)
+    var onSub: ((Int, Bool) async throws -> Void)? = nil
     @State private var memoEditing = false
+    @State private var subAt: Int?         // 펼친 덩어리 (한 번에 하나)
+    @State private var subBusy = false
+    @State private var subErr: String?
     @ObservedObject private var net = Connectivity.shared
     @State private var question = ""
     @State private var asking = false
@@ -584,7 +589,21 @@ struct StructureView: View {
         VStack(alignment: .leading, spacing: 8) {
             labeled("뼈대", st.skeleton, color: Theme.pencil).padding(.trailing, onClose == nil ? 0 : 22)
             // 덩어리 줄: 가로 묶음 우선, 안 되면 세로 묶음, 화살표는 한 색 (goni 2026-11-24, 웹 structureLayout.ts 포팅 — StructureDiagram)
-            StructureDiagram(st: st)
+            StructureDiagram(st: st, subMark: onSub == nil ? nil : { i in
+                                 guard st.chunks.indices.contains(i), Structure.canSub(st.chunks[i]) else { return nil }
+                                 return st.sub(for: i) != nil ? "✦\u{FE0E}" : "▾\u{FE0E}"
+                             }, subOn: subAt, onTapChunk: { i in openSub(i) })
+            // 긴 덩어리를 누르면 그 안을 한 번 더 분석해 도식 바로 아래(덩어리 설명 위)에 들여 쓴 상자로 (goni 2026-12-10 "이 관계절도 한번 더 구조분석"). 안쪽은 문답·메모·"내 번역은" 없음, 한 단계만
+            if let at = subAt {
+                VStack(alignment: .leading, spacing: 6) {
+                    if subBusy, st.sub(for: at) == nil { Text("이 덩어리 안을 분석하는 중… ✎\u{FE0E}").font(Theme.hand(18)).foregroundStyle(Theme.placeholder) }
+                    if let e = subErr { HStack(alignment: .firstTextBaseline, spacing: 10) { Text(e).redpen(size: 19); Tiny(title: "다시 시도", size: 18) { openSub(at, force: true) } } }
+                    if let sub = st.sub(for: at) {
+                        StructureView(st: Self.inner(sub), busy: subBusy, onAgain: { openSub(at, force: true) }, onClose: { subAt = nil }, showMemo: false)
+                    }
+                }
+                .padding(.leading, 14)
+            }
             let noted = st.chunks.filter { !$0.note.isEmpty }
             if !noted.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
@@ -664,6 +683,20 @@ struct StructureView: View {
             asking = false
         }
     }
+    /// 덩어리를 눌렀다: 같은 것을 다시 누르면 접기, 받아 둔 분석이 있으면 바로, 없으면(또는 force) 서버에
+    private func openSub(_ i: Int, force: Bool = false) {
+        guard let onSub, !subBusy, st.chunks.indices.contains(i), Structure.canSub(st.chunks[i]) else { return }
+        if !force, subAt == i { subAt = nil; subErr = nil; return }
+        subAt = i; subErr = nil
+        if !force, st.sub(for: i) != nil { return }
+        subBusy = true
+        Task {
+            do { try await onSub(i, force) } catch { subErr = error.localizedDescription }   // 422 too_long도 문구만(나누기 버튼 없음)
+            subBusy = false
+        }
+    }
+    /// 안쪽 상자용: 덩어리 분석을 문장 분석 모양으로(시각은 그 분석의 것, 문답 없음)
+    private static func inner(_ sub: Structure.Sub) -> Structure { var a = sub.analysis; a.createdAt = sub.createdAt; a.cached = true; a.qa = []; a.memo = nil; return a }
     private func labeled(_ label: String, _ text: String, color: Color, size: CGFloat = 19) -> some View {
         (Text(label + " ").font(Theme.hand(size - 2)).foregroundColor(Theme.pencil) + Text(text).font(Theme.hand(size)).foregroundColor(color))
             .fixedSize(horizontal: false, vertical: true)
