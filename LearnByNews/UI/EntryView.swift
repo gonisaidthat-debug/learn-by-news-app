@@ -196,6 +196,7 @@ struct EntryView: View {
     @State private var structOpen = false
     @State private var structBusy = false
     @State private var structErr: String?
+    @State private var structTooLong = false     // 422 too_long: 문장을 나누라고 권한다 (2026-12-10)
     @State private var notingPhrase: String?      // 메모 입력이 열린 표현(글자)
     @State private var tryExpr: Expression?
     @State private var linkingPhrase: String?     // "엮기"가 열린 표현(표현장 id)
@@ -242,9 +243,11 @@ struct EntryView: View {
             }
             // 구조 분석 상자는 버튼(원문 줄 끝) 바로 아래, 내 번역 줄 앞 (goni 2026-11-22 "분석 내용이 바로 버튼 하단에 나오면")
             if expanded, let e = structErr {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(e).redpen(size: 20)
-                    Tiny(title: "다시 시도", size: 18) { loadStructure(force: true) }
+                // 답이 길어서 끊겼으면(422 too_long) "문장을 나눠서…" + "✂ 둘로 나누기"(나눌 수 있는 문장만) 를 "다시 시도" 앞에 (2026-12-10)
+                FlowLayout(spacing: 8, rowSpacing: 0) {
+                    Text(structTooLong ? APIError.splitHint(e) : e).redpen(size: 20)
+                    if structTooLong, let onSplit { Tiny(title: "✂\u{FE0E} 둘로 나누기", size: 18) { if !splitting { onSplit() } }.frame(height: Theme.lh) }
+                    Tiny(title: "다시 시도", size: 18) { loadStructure(force: true) }.frame(height: Theme.lh)
                 }
             }
             if expanded, structOpen, let st = structure {
@@ -550,10 +553,10 @@ struct EntryView: View {
     private func loadStructure(force: Bool = false) {
         guard let onStructure, !structBusy else { return }
         if !force, structure != nil { structOpen.toggle(); return }
-        structBusy = true; structErr = nil; structOpen = true
+        structBusy = true; structErr = nil; structTooLong = false; structOpen = true
         Task {
             do { structure = try await onStructure(force) }
-            catch { structErr = error.localizedDescription; if structure == nil { structOpen = false } }
+            catch { structErr = error.localizedDescription; structTooLong = (error as? APIError)?.isTooLong ?? false; if structure == nil { structOpen = false } }
             structBusy = false
         }
     }
@@ -999,7 +1002,7 @@ struct DrillRefLine: View {
     private func load(_ id: String, force: Bool) async {
         busy = true; err = nil
         do { let r = try await SyncManager.shared.drillStructure(id: id, force: force); st = r; DrillStructureCache.put(id, r) }
-        catch { err = error.localizedDescription }
+        catch { err = (error as? APIError)?.isTooLong == true ? APIError.splitHint(error.localizedDescription) : error.localizedDescription }   // 참고 문장은 나눌 문장이 없어 문구만 (2026-12-10)
         busy = false
     }
 }

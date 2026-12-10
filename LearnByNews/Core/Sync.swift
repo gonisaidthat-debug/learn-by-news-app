@@ -228,7 +228,7 @@ final class SyncManager: ObservableObject {
                 if op.kind == "drill_answer", let b = try? JSONDecoder.api.decode(DrillAnswerOp.self, from: op.payload) { DrillStore.shared.dropPending(b.id) }
                 if op.kind == "session_start_put", case APIError.server = error { SessionModel.shared.serverRejectedStart(error.localizedDescription) }  // 400 거절: 재시도 금지, 로컬 시작점도 지운다 (다른 오류는 로컬 유지)
                 if op.kind == "attempt", let b = try? JSONDecoder.api.decode(AttemptOp.self, from: op.payload) {
-                    NotificationCenter.default.post(name: .lbnAttemptGraded, object: nil, userInfo: ["attemptId": b.attemptId, "sentenceId": b.sentenceId, "error": error.localizedDescription])
+                    NotificationCenter.default.post(name: .lbnAttemptGraded, object: nil, userInfo: ["attemptId": b.attemptId, "sentenceId": b.sentenceId, "error": error.localizedDescription, "tooLong": (error as? APIError)?.isTooLong ?? false])
                 }
                 Cache.shared.remove(op)
             }

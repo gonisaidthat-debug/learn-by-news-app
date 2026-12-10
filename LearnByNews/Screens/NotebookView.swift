@@ -5,6 +5,7 @@ struct Inflight: Hashable {
     var attemptId: String
     var wasRedo: Bool          // 다시 쓰기 중이던 문장이면 멈출 때 그 자리로 돌아간다
     var error: String?
+    var tooLong = false        // 서버 422 too_long: 답이 길어서 끊겼다 → "✂ 둘로 나누기" 권유 (2026-12-10)
     var pending = false        // 오프라인: 큐에 있고 연결되면 채점된다 (대기 도장)
     var opId: String? = nil    // 큐 항목 id (제출 즉시 큐에 넣는다, 2026-11-18)
 }
@@ -104,7 +105,7 @@ final class NotebookModel: ObservableObject {
     private func graded(_ info: [AnyHashable: Any]) {
         guard let aid = info["attemptId"] as? String, let (sid, f) = inflight.first(where: { $0.value.attemptId == aid }) else { return }
         if let r = info["result"] as? AttemptResult { applyResult(sid, r) }
-        else if let e = info["error"] as? String { inflight[sid] = Inflight(translation: f.translation, attemptId: aid, wasRedo: f.wasRedo, error: e) }
+        else if let e = info["error"] as? String { inflight[sid] = Inflight(translation: f.translation, attemptId: aid, wasRedo: f.wasRedo, error: e, tooLong: info["tooLong"] as? Bool ?? false) }
     }
 
     /// 큐에 남아 있는 이 공책의 채점을 "대기" 상태로 그린다
@@ -309,7 +310,7 @@ final class NotebookModel: ObservableObject {
                     inflight[sid] = Inflight(translation: translation, attemptId: attemptId, wasRedo: redoing, pending: true, opId: opId); return
                 }
                 SyncManager.shared.finishDirect(opId: opId)   // 서버 거절: 큐에서 빼고 오류 표시
-                inflight[sid] = Inflight(translation: translation, attemptId: attemptId, wasRedo: redoing, error: error.localizedDescription)
+                inflight[sid] = Inflight(translation: translation, attemptId: attemptId, wasRedo: redoing, error: error.localizedDescription, tooLong: (error as? APIError)?.isTooLong ?? false)
             }
         }
     }
@@ -358,6 +359,16 @@ final class NotebookModel: ObservableObject {
         input = f.translation
         focusRequest += 1
         Task { await SyncManager.shared.stopAttempt(attemptId: f.attemptId, sentenceId: sid, articleId: id) }
+    }
+
+    /// 답이 길어서 끊긴 채점(422 too_long)에서 "✂ 둘로 나누기": 쓴 번역을 입력란으로 되돌리고(채점 취소와 같은 동작, 서버에는 보낼 것이 없다) 그 문장의 나누기 상자를 연다 (2026-12-10)
+    func splitAfterTooLong(_ sid: String) {
+        guard let f = inflight[sid], f.error != nil else { return }
+        inflight[sid] = nil
+        AppLog.shared.info("notebook", "split after too_long", ["sentence": sid, "attempt": f.attemptId])
+        if f.wasRedo { redo = sid } else { redo = nil }
+        input = f.translation
+        splitting = sid
     }
 
     /// 현재 문장을 제출(또는 건너뛰기)하고 즉시 다음 문장으로
@@ -1078,9 +1089,18 @@ struct NotebookView: View {
                     if f.error == nil { Tiny(title: "멈추기 ↩\u{FE0E}") { m.stop(x.id); focused = true } }
                 }
                 if let e = f.error {
-                    HStack(spacing: 10) {
-                        Text(e).redpen()
-                        Tiny(title: "다시 시도") { m.send(x.id, f.translation, wasRedo: f.wasRedo) }
+                    // 답이 길어서 끊겼으면(422 too_long) 문장을 나누라고 권한다 — 회차 다시 쓰기 중·단어 하나·열람 중엔 "다시 시도"만 (2026-12-10)
+                    let canSplit = f.tooLong && m.pass == nil && !m.browse && x.text.split(whereSeparator: { $0.isWhitespace }).count > 1
+                    FlowLayout(spacing: 10, rowSpacing: 0) {
+                        Text(f.tooLong ? APIError.splitHint(e) : e).redpen()
+                        if canSplit { Tiny(title: "✂\u{FE0E} 둘로 나누기") { m.splitAfterTooLong(x.id); focused = true }.frame(height: Theme.lh) }
+                        Tiny(title: "다시 시도") { m.send(x.id, f.translation, wasRedo: f.wasRedo) }.frame(height: Theme.lh)
+                    }
+                    .task {
+                        #if DEBUG
+                        // 화면 확인용: LBN_AUTOSPLITAFTER=1 이면 too_long 오류 줄의 "✂ 둘로 나누기"를 바로 누른다 (LBN_MOCKTOOLONG=1 LBN_AUTOSUBMIT=1 과 함께)
+                        if ProcessInfo.processInfo.environment["LBN_AUTOSPLITAFTER"] != nil, canSplit { m.splitAfterTooLong(x.id); focused = true }
+                        #endif
                     }
                 }
             }

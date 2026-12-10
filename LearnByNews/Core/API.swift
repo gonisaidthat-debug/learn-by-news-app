@@ -19,9 +19,14 @@ enum APIError: LocalizedError {
     /// 서버는 2xx를 줬는데 앱이 응답을 해석 못 함(앱 쪽 계약 불일치). 서버 거절(.server)과 다르게 다뤄야 한다 —
     /// 11/15 PUT session-start `{started_at}`를 `{ok}`로 기대해 실패했고, 그걸 거절로 보고 시작점을 지웠다(2026-11-18 분리)
     case decode(String)
+    /// 서버 422 {code: "too_long"}: Claude 답이 출력 한도에서 끊겼다(채점·구조 분석). 문장을 나누라고 권한다 (2026-12-10, 웹 e254070). 다른 엔진·짧은 분석으로 넘어가지 않는다
+    case tooLong(String)
 
     /// 네트워크(오프라인) 때문인가. 서버가 돌려준 오류(4xx/5xx)는 아니다
     var isNetwork: Bool { if case .network = self { return true }; return false }
+    var isTooLong: Bool { if case .tooLong = self { return true }; return false }
+    /// too_long 오류 줄 문구: 서버 메시지 + "문장을 나눠서 다시 해 보세요."
+    static func splitHint(_ m: String) -> String { "\(m)\(m.hasSuffix(".") ? "" : ".") 문장을 나눠서 다시 해 보세요." }
 
     var errorDescription: String? {
         switch self {
@@ -29,6 +34,7 @@ enum APIError: LocalizedError {
         case .server(let m): return m
         case .network(let m): return m
         case .decode(let m): return m
+        case .tooLong(let m): return m
         }
     }
 }
@@ -91,9 +97,11 @@ final class API {
         }
         guard (200..<300).contains(http.statusCode) else {
             var msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            if let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let e = j["error"] as? String { msg = e }
+            var code: String?
+            if let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { if let e = j["error"] as? String { msg = e }; code = j["code"] as? String }
             if msg.isEmpty { msg = "HTTP \(http.statusCode)" }
-            AppLog.shared.error("api", "\(method) \(path) \(http.statusCode)", ["error": msg, "ms": "\(ms)"])
+            AppLog.shared.error("api", "\(method) \(path) \(http.statusCode)", ["error": msg, "ms": "\(ms)", "code": code ?? ""])
+            if http.statusCode == 422, code == "too_long" { throw APIError.tooLong(msg) }
             throw APIError.server(msg)
         }
         AppLog.shared.debug("api", "\(method) \(path) \(http.statusCode)", ["ms": "\(ms)"])

@@ -197,6 +197,10 @@ struct MockState {
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
+        // 화면 확인용: LBN_MOCKTOOLONG=1 이면 채점(건너뛰기 제외)·구조 분석이 422 too_long (2026-12-10 "문장을 나누라고 권한다")
+        if ProcessInfo.processInfo.environment["LBN_MOCKTOOLONG"] != nil, method == "POST", (route == "POST /api/sentences/:id/attempts" && body["skip"] == nil) || route.hasSuffix("/structure") {
+            return (422, ["error": "문장이 길어서 답이 중간에 끊겼습니다", "code": "too_long"])
+        }
         switch route {
         case "GET /api/auth": return (200, ["ok": true])
         case "GET /api/articles":
