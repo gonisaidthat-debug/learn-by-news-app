@@ -865,8 +865,11 @@ struct NotebookView: View {
             await session.load()
             if !m.browse { focused = true }
             #if DEBUG
-            // 화면 확인용: LBN_AUTOREMOVE=<문장 id> 이면 그 문장을 빼서 되살리기 줄을 보여준다
-            if let sid = ProcessInfo.processInfo.environment["LBN_AUTOREMOVE"], m.data?.sentences.contains(where: { $0.id == sid }) == true { _ = await m.remove(sid) }
+            // 화면 확인용: LBN_AUTOREMOVE=<문장 id>[:<초>] 이면 (그 초 뒤에) 그 문장을 빼서 되살리기 줄을 보여준다(초를 주면 뺀 뒤 스크롤이 그대로인지 확인용)
+            if let v = ProcessInfo.processInfo.environment["LBN_AUTOREMOVE"] {
+                let p = v.split(separator: ":").map(String.init); let sid = p[0]
+                Task { if p.count == 2, let sec = Double(p[1]) { try? await Task.sleep(for: .seconds(sec)) }; if m.data?.sentences.contains(where: { $0.id == sid }) == true { _ = await m.remove(sid) } }
+            }
             // 화면 확인용: LBN_AUTOOPEN=<문장 id> 이면 그 항목을 펼친다. LBN_AUTOVOID=<문장 id> 이면 그 문장의 지금 번역을 "잘못 눌렀다"로 표시한 뒤 입력을 접고 항목을 펼친다
             if let sid = ProcessInfo.processInfo.environment["LBN_AUTOOPEN"] { m.open = sid; m.requestScroll(sid) }
             // 화면 확인용: LBN_AUTOSCROLL=<문장 id> 이면 5초 뒤 그 문장을 가운데로(펼친 문장의 아랫부분을 보려고)
@@ -923,11 +926,11 @@ struct NotebookView: View {
         .onChange(of: m.focusRequest) { _, _ in focused = true }
     }
 
-    /// 채점된 문장 합치기 버튼을 보일지: 같은 문단의 앞/뒤 문장이 있고, 회차 열람이 아닐 때(다시 쓰기 진행 중에도 보인다, goni 2026-11-16)
+    /// 채점된 문장 합치기 버튼을 보일지: 앞/뒤 문장이 있고, 회차 열람이 아닐 때(다시 쓰기 진행 중에도 보인다, goni 2026-11-16). 문단이 달라도 보인다 — 합쳐진 문장은 앞 문장의 문단에 든다(goni 2026-12-15, 웹 09771a4)
     private func mergeTarget(_ x: Sentence, d: ArticleDetail, dir: String) -> (() -> Void)? {
         guard m.roundShown == nil, let i = d.sentences.firstIndex(where: { $0.id == x.id }) else { return nil }
         let j = dir == "prev" ? i - 1 : i + 1
-        guard d.sentences.indices.contains(j), d.sentences[j].paragraph == x.paragraph else { return nil }
+        guard d.sentences.indices.contains(j) else { return nil }
         return {
             Task {
                 let kept = await m.mergeGraded(x.id, dir: dir)
@@ -1220,13 +1223,13 @@ struct NotebookView: View {
                         if m.pass == nil { Tiny(title: "취소") { m.cancelRedo() } }   // 다시 쓰기(pass) 중엔 그만두기 버튼이 없다 — 진행은 완주할 때만 지운다 (2026-11-24)
                         if m.pass != nil { Tiny(title: "이전 회차 열람") { router.shelfPath.append(.notebook(id: articleId, browse: true)) } }
                     }
-                    // 합치기: 1회차는 아직 안 쓴 다음 문장과만, 다시 쓰기 진행 중에는 같은 문단의 앞/뒤와(합친 문장은 이번 회차에 다시 쓴다, goni 2026-11-16)
+                    // 합치기: 1회차는 아직 안 쓴 다음 문장과만, 다시 쓰기 진행 중에는 앞/뒤와(합친 문장은 이번 회차에 다시 쓴다, goni 2026-11-16). 문단이 달라도 보인다(goni 2026-12-15, 웹 09771a4)
                     if m.redo == nil || m.pass != nil {
                         let ci = d.sentences.firstIndex { $0.id == cur.id } ?? -1
                         let prev = ci > 0 ? d.sentences[ci - 1] : nil
                         let next = ci >= 0 && ci + 1 < d.sentences.count ? d.sentences[ci + 1] : nil
-                        if let prev, prev.paragraph == cur.paragraph { Tiny(title: "↑\u{FE0E} 앞에 붙이기") { Task { await m.merge(cur.id, dir: "prev") } } }
-                        if let next, next.attempt == nil || m.pass != nil, next.paragraph == cur.paragraph { Tiny(title: "↓\u{FE0E} 뒤와 합치기") { Task { await m.merge(cur.id, dir: "next") } } }
+                        if let prev { Tiny(title: "↑\u{FE0E} 앞에 붙이기") { Task { await m.merge(cur.id, dir: "prev") } } }
+                        if let next, next.attempt == nil || m.pass != nil { Tiny(title: "↓\u{FE0E} 뒤와 합치기") { Task { await m.merge(cur.id, dir: "next") } } }
                     }
                     if waiting > 0 { MutedText(text: m.inflight.values.contains { $0.pending } ? "채점 대기 \(waiting)개 · 연결되면 보낸다" : "채점 \(waiting)개 기다리는 중…") }
                 } else if waiting > 0 {

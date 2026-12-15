@@ -202,7 +202,15 @@ struct EntryView: View {
     @State private var notingPhrase: String?      // 메모 입력이 열린 표현(글자)
     @State private var tryExpr: Expression?
     @State private var linkingPhrase: String?     // "엮기"가 열린 표현(표현장 id)
-    @State private var moreOpen = false           // 동작 줄 ⋯ (앞/뒤와 합치기)
+    @State private var moreOpen = EntryView.debugFlag("LBN_AUTOMORE")   // 동작 줄 ⋯ (앞/뒤와 합치기). 화면 확인용 LBN_AUTOMORE=1 이면 펼친 채로
+    /// 화면 확인용 환경 변수(DEBUG에서만)
+    static func debugFlag(_ k: String) -> Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment[k] != nil
+        #else
+        return false
+        #endif
+    }
     @State private var patternBusy: String?       // 첨삭 설명 속 패턴 "붙이는 중…"(표현 글자)
     @State private var patternErr: [Int: String] = [:]   // 지적 번호 → 못 붙인 이유
 
