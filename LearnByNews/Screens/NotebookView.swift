@@ -758,6 +758,8 @@ struct NotebookView: View {
     @State private var readingIndex = 0          // 화면 40% 지점의 문장 idx
     @State private var rowFrames: [String: CGRect] = [:]
     @State private var lastProgressTick = Date.distantPast
+    @State private var progressPending = false
+    private static let contentKey = "lbn-content", viewKey = "lbn-view"
     // 공책 안에서 찾기 (goni 2026-11-24 "특정 표현들 썼던 거 검색이 되면", 웹 find.ts와 같은 규칙). 서버 호출 없이 받은 공책 데이터에서
     @State private var findOpen = false
     @State private var findText = ""
@@ -951,7 +953,13 @@ struct NotebookView: View {
 
     /// 화면 세로 40% 지점에 걸린 문장(없으면 가장 가까운 문장)의 idx
     private func updateReadingIndex(_ d: ArticleDetail) {
-        let h = UIScreen.main.bounds.height
+        let h = rowFrames[Self.viewKey]?.height ?? UIScreen.main.bounds.height
+        // 끝까지 내리면 보이는 마지막 문장(다 쓴 기사면 N / N · 100%, 진행 중이면 지금 문장), 맨 위면 보이는 첫 문장 — 마지막 문장은 40% 선까지 못 올라온다(goni 2026-12-15 "왜 100%가 아닌 거야", 웹 eada496)
+        if let c = rowFrames[Self.contentKey] {
+            let visible = d.sentences.indices.filter { rowFrames[d.sentences[$0].id].map { $0.maxY > 0 && $0.minY < h } ?? false }
+            if c.maxY <= h + 4, let last = visible.last { if last != readingIndex { readingIndex = last }; return }
+            if c.minY >= -4, let first = visible.first { if first != readingIndex { readingIndex = first }; return }
+        }
         let y = h * 0.4
         // 분자는 DB idx가 아니라 "지금 공책에 남아 있는 문장 배열에서의 순서" (문장을 지우면 idx가 띄엄띄엄이라 어긋난다)
         var best: (pos: Int, dist: CGFloat)? = nil
@@ -1009,6 +1017,7 @@ struct NotebookView: View {
                         if m.redo == nil, !m.browse, let cur = m.current {
                             if let f = m.frontIdx, f > 0, d.sentences[f - 1].paragraph != cur.paragraph { BlankLine() }
                             inputBlock(cur)
+                                .background(GeometryReader { g in Color.clear.preference(key: RowFrames.self, value: [cur.id: g.frame(in: .named("scroll"))]) })   // 지금 문장도 읽는 위치에 센다(끝까지 내리면 지금 문장 번호)
                             if m.splitting == cur.id { splitPicker(cur) }
                         }
                         foot(d, waiting: waiting)
@@ -1017,15 +1026,20 @@ struct NotebookView: View {
                 }
                 .padding(EdgeInsets(top: 8, leading: 10, bottom: 40, trailing: 10))
                 .readableWidth()
+                .background(GeometryReader { g in Color.clear.preference(key: RowFrames.self, value: [Self.contentKey: g.frame(in: .named("scroll"))]) })   // 내용 전체 틀: 맨 위·끝 판정용
                 Color.clear.frame(height: 1).id("bottom")
             }
             .scrollDismissesKeyboard(.interactively)
             .coordinateSpace(name: "scroll")
+            .background(GeometryReader { g in Color.clear.preference(key: RowFrames.self, value: [Self.viewKey: CGRect(origin: .zero, size: g.size)]) })   // 보이는 높이
             .onPreferenceChange(RowFrames.self) { frames in
-                // 스크롤 중에만 들어오는 변화. 60ms로 묶어 가볍게
+                // 스크롤 중에만 들어오는 변화. 60ms로 묶어 가볍게, 묶여서 건너뛴 마지막 변화는 80ms 뒤에 한 번 더(끝에서 멈춘 값이 빠지지 않게)
                 rowFrames = frames
                 let now = Date()
-                guard now.timeIntervalSince(lastProgressTick) > 0.06 else { return }
+                guard now.timeIntervalSince(lastProgressTick) > 0.06 else {
+                    if !progressPending { progressPending = true; Task { try? await Task.sleep(for: .milliseconds(80)); progressPending = false; updateReadingIndex(d) } }
+                    return
+                }
                 lastProgressTick = now
                 updateReadingIndex(d)
             }
