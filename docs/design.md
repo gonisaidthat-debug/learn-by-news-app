@@ -171,7 +171,7 @@ QuizItem   { key, kind: "issue"|"phrase"|"highlight", sentence_id, article_id, a
   - 총평(`Review`)에 더해진 것(옛 총평에는 없다): `patterns[].kind`, `patterns[].before`(지난 공책에서 어땠는지 한 줄. 빈 문자열이면 처음 보인 것), `carried: {line, kind, from_title, from_at, result: "caught"|"partly"|"missed"|"none", note} | null`(직전 공책이 남긴 한 줄과 이번 결과), `carry: {line, kind, pinned} | null`(다음 공책에 들고 갈 한 줄).
   - `GET /api/articles/:id` 응답에 `carried: {line, kind, from_title, from_at} | null` — 지금 들고 있는 한 줄(다른 공책의 가장 최근 총평이 남긴 것, 붙여 두기를 껐으면 null).
   - 웹 화면: 마지막 장 총평이 "들고 온 한 줄"(포스트잇 + 도장 잡았다 / 반쯤 / 또 걸렸다 / 나올 일이 없었다) → "또 나온 것"(`before`가 있는 것, "지난 공책" 줄) → "처음 보인 것" → "다음 공책에 들고 갈 한 줄"("다음 공책 첫 장에 붙여 두기" 체크) 순. 아직 총평이 없는 공책의 첫 장 맨 위에 "들고 온 한 줄" 포스트잇. 메뉴 "약점"(`/weak`)이 다시 쓰기: 틀렸던 내 문장을 한 갈래씩, 한 번 잡음 → 간격(`rewrite_gap_days`, 한국 시간 날짜) 뒤 한 번 더 → 같은 함정의 새 문장에서도 잡으면 졸업.
-  - `RewriteItem { sentence_id, article_id, article_title, kind, text, missed_at, then: {attempt_id, translation, reference, issues}, stage: 0|1|2|3, due_at, tries: [{id, translation, caught, counted, note, answered_at, fresh_text?, fresh_reference?}], fresh: {id, text}|null }`.
+  - `RewriteItem { sentence_id, article_id, article_title, kind, text, missed_at, then: {attempt_id, translation, reference, issues}, stage: 0|1|2|3, due_at, tries: [{id, translation, caught, counted, note, answered_at, fresh_text?, fresh_reference?}], fresh: {id, text}|null, caught_at? }`. `caught_at`(웹 bdf59e7, 2026-12-23) = 걸린 뒤에 공책에서 같은 문장을 다시 써서 A를 받은 때(ms) — 서버가 그 첫 A를 "한 번 잡음"(stage 1)으로 친다.
 
 ## 3. 앱 구조 (구현 메모, 2026-11-06)
 
