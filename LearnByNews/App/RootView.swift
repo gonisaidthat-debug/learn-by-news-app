@@ -123,12 +123,16 @@ final class Router: ObservableObject {
     @Published var shelfPath: [Route] = []
     /// ⌘N: 공책 목록의 붙여넣기 칸으로 포커스
     @Published var newNotebookRequest = 0
+    /// 약점 다시 쓰기(설계 16장)는 탭이 아니라 응용 탭 안의 "약점" 보기. 총평의 "이 갈래 다시 쓰기 →"가 갈래를 들고 여기로 온다
+    @Published var weakKind: WeakKind?
+    @Published var weakRequest = 0
 
     func newNotebook() { tab = .shelf; shelfPath = []; newNotebookRequest += 1 }
+    func openWeak(_ kind: WeakKind?) { weakKind = kind; UserDefaults.standard.set(true, forKey: "lbn_drills_weak"); tab = .drills; weakRequest += 1 }
 
     init() {
         #if DEBUG
-        // 화면 확인용: LBN_ROUTE=notebook:a1 | notebook:a1:s2 | done:a2 | restart:a2 | phrases | quiz | drills | log | structures | settings
+        // 화면 확인용: LBN_ROUTE=notebook:a1 | notebook:a1:s2 | done:a2 | restart:a2 | phrases | quiz | drills | weak[:<갈래>] | log | structures | settings
         if ProcessInfo.processInfo.environment["LBN_SESSION"] == "1" { SessionStore.start = Date().ms - 600_000; SessionModel.shared.start = SessionStore.start }
         if let r = ProcessInfo.processInfo.environment["LBN_ROUTE"] {
             let p = r.split(separator: ":").map(String.init)
@@ -139,7 +143,8 @@ final class Router: ObservableObject {
             case "restart": shelfPath = [.notebook(id: p[1], restartAfter: Int(p.count > 2 ? p[2] : "0") ?? 0)]
             case "phrases": tab = .phrases
             case "quiz": tab = .quiz
-            case "drills": tab = .drills
+            case "drills": tab = .drills; UserDefaults.standard.set(false, forKey: "lbn_drills_weak")
+            case "weak": tab = .drills; UserDefaults.standard.set(true, forKey: "lbn_drills_weak"); weakKind = p.count > 1 ? WeakKind(rawValue: p[1]) : nil   // 응용 탭의 "약점" 보기(다시 쓰기)
             case "log":   // 날짜 보기로. LBN_LOGMODE=article 이면 기사 보기로
                 tab = .log; UserDefaults.standard.set(false, forKey: "lbn_log_structures")
                 UserDefaults.standard.set(ProcessInfo.processInfo.environment["LBN_LOGMODE"] == "article", forKey: "lbn_log_mode")

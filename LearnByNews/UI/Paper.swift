@@ -179,6 +179,49 @@ struct Sticky: View {
     }
 }
 
+/// 들고 온/들고 갈 한 줄 포스트잇 (설계 16장, 웹 .carry-note): 노란 바탕, 손글씨 24, 살짝 기울임. from = "…의 총평에서" 작은 줄. off = 붙여 두기를 끈 것(흐리게, 점선)
+struct CarryNote: View {
+    var line: String
+    var from: String? = nil
+    var off = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(line).font(Theme.hand(24)).foregroundStyle(Color(hex: 0x2A2412))
+            if let from { Text(from).font(Theme.hand(18)).foregroundStyle(Color(hex: 0x5B5440)) }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .background(Color(hex: 0xFFF3A8))
+        .overlay { if off { Rectangle().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.black.opacity(0.25)) } }
+        .opacity(off ? 0.55 : 1)
+        .shadow(color: off ? .clear : .black.opacity(0.15), radius: 2, x: 1, y: 2)
+        .rotationEffect(.degrees(-0.5))
+        .padding(.vertical, 4)
+    }
+}
+
+/// 결과 도장 (웹 .carry-stamp): 잡았다(초록) · 반쯤(B 노랑) · 또 걸렸다(빨강) · 나올 일이 없었다(연필). 다시 쓰기에서는 잡았다 / 또 걸렸다 / 졸업
+struct CarryStamp: View {
+    var text: String
+    var color: Color
+    var body: some View {
+        Text(text).font(Theme.hand(19)).fontWeight(.bold).foregroundStyle(color)
+            .padding(.horizontal, 8).frame(height: 24)
+            .background(Color.white.opacity(0.4))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color, lineWidth: 2))
+            .rotationEffect(.degrees(-4))
+    }
+    static func color(for result: String) -> Color {
+        switch result { case "caught": return Theme.grade(.A); case "partly": return Theme.grade(.B); case "missed": return Theme.red; default: return Theme.pencil }
+    }
+}
+
+/// 총평 안 작은 제목 줄 ("들고 온 한 줄" · "또 나온 것" · "처음 보인 것" · "다음 공책에 들고 갈 한 줄", 웹 .review-sec): 잉크색 손글씨, 위에 한 줄 띈다
+struct ReviewSection: View {
+    var title: String
+    var body: some View { Text(title).handLine(size: 20, color: Theme.ink).padding(.top, Theme.lh) }
+}
+
 /// "습득 완료" 도장: 초록 테두리, 살짝 기울임 (웹 .sticky.mastered::after)
 struct MasteredStamp: View {
     var body: some View {

@@ -248,7 +248,24 @@ final class API {
     func deleteSessionStart() async throws { let _: OK = try await send("DELETE", "/api/session-start") }
     /// 쉬는 시간 설정(2026-12-04): GET → {session_gap_min}, PUT {session_gap_min}(5~600 정수 아니면 400)
     func settings() async throws -> AppSettings { try await send("GET", "/api/settings") }
+    /// 보낸 필드만 바뀐다(2026-12-23): 쉬는 시간만, 또는 다시 쓰기 간격(1~30일)만
     func putSettings(_ s: AppSettings) async throws -> AppSettings { try await send("PUT", "/api/settings", body: s) }
+
+    // MARK: 약점: 이어지는 총평 + 다시 쓰기 (설계 16장, 2026-12-23). 전부 온라인에서만(Claude 호출·서버 상태)
+    struct CarryBody: Encodable { var pinned: Bool }
+    struct CarryResult: Decodable { var ok: Bool?; var pinned: Bool? }
+    /// 그 총평의 "들고 갈 한 줄"을 다음 공책 첫 장에 붙일지. 들고 갈 한 줄이 없는 총평이면 404
+    func pinCarry(_ reviewId: String, pinned: Bool) async throws { let _: CarryResult = try await send("PUT", "/api/reviews/\(reviewId)/carry", body: CarryBody(pinned: pinned)) }
+    /// 다시 쓰기 목록. kind가 nil이면 서버가 고른다(들고 있는 한 줄의 갈래 → 차례가 가장 많은 갈래)
+    func rewrites(kind: WeakKind?) async throws -> RewriteList { try await send("GET", "/api/rewrites" + (kind.map { "?kind=\($0.rawValue)" } ?? "")) }
+    struct RewriteBody: Encodable { var sentenceId: String; var kind: WeakKind; var translation: String; var freshId: String? }
+    /// 그 갈래 하나만 채점(Claude 호출 1). fresh_id가 있으면 새 문장에 대한 답
+    func answerRewrite(sentenceId: String, kind: WeakKind, translation: String, freshId: String?) async throws -> RewriteAnswer {
+        try await send("POST", "/api/rewrites", body: RewriteBody(sentenceId: sentenceId, kind: kind, translation: translation, freshId: freshId))
+    }
+    struct FreshBody: Encodable { var sentenceId: String; var kind: WeakKind }
+    /// 같은 함정이 든 새 문장(Claude 호출 1, 안 푼 것이 있으면 그것). 두 번 잡은 문장이 아니면 400
+    func freshRewrite(sentenceId: String, kind: WeakKind) async throws -> RewriteFresh { try await send("POST", "/api/rewrites/fresh", body: FreshBody(sentenceId: sentenceId, kind: kind)) }
 
     // MARK: 응용
     struct DrillNextBody: Encodable { var phraseId: String? }

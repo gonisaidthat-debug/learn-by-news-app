@@ -15,6 +15,9 @@ struct SettingsView: View {
     @ObservedObject private var session = SessionModel.shared
     @State private var gapText = ""
     @State private var gapMsg: String?
+    @State private var gapDays: Int?           // 다시 쓰기 간격(일, 1~30). 서버에 하나 (설계 16장)
+    @State private var dayText = ""
+    @State private var dayMsg: String?
 
     var body: some View {
         NavigationStack {
@@ -65,8 +68,21 @@ struct SettingsView: View {
                         Text("분").foregroundStyle(Theme.muted)
                     }
                     if let gapMsg { Text(gapMsg).foregroundStyle(Theme.red) }
+                    // 다시 쓰기 간격 (설계 16장, 웹 Settings.tsx): 1·3·7일 원탭 + 직접(1~30). 기본 3은 시안 값
+                    HStack(spacing: 10) {
+                        Text("다시 쓰기 간격")
+                        Spacer(minLength: 0)
+                        ForEach([1, 3, 7], id: \.self) { d in
+                            Tiny(title: "\(d)", color: gapDays == d ? Theme.red : Theme.pencil, size: 19) { dayText = ""; Task { await setGapDays(d) } }
+                                .overlay(alignment: .bottom) { if gapDays == d { Rectangle().fill(Theme.red).frame(height: 2) } }
+                        }
+                        TextField("직접", text: $dayText).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 52)
+                            .onSubmit { if let d = Int(dayText) { Task { await setGapDays(d) } } }
+                        Text("일").foregroundStyle(Theme.muted)
+                    }
+                    if let dayMsg { Text(dayMsg).foregroundStyle(Theme.red) }
                 } header: { Text("공부") } footer: {
-                    Text("마지막 채점 뒤로 \(session.gapMin)분 넘게 쉬면 그 회차는 마지막 채점까지로 기록되고 끝난다(채점이 없으면 공부 시작만 지운다). 다시 하려면 공부 시작 ▶. 값은 서버에 하나라 기기 공통(5~600분).")
+                    Text("마지막 채점 뒤로 \(session.gapMin)분 넘게 쉬면 그 회차는 마지막 채점까지로 기록되고 끝난다(채점이 없으면 공부 시작만 지운다). 다시 하려면 공부 시작 ▶. 값은 서버에 하나라 기기 공통(5~600분).\n다시 쓰기 간격: 응용 탭 \"약점\"에서 한 번 잡은 문장이 이만큼(한국 날짜로 1~30일) 지나야 다시 온다.")
                 }
                 Section {
                     Toggle(isOn: Binding(get: { auth.biometricEnabled }, set: { auth.biometricEnabled = $0 })) {
@@ -82,7 +98,7 @@ struct SettingsView: View {
                     Text("Learn by News \(AppLog.appVersion) · \(AppLog.deviceName)\n서버 \(API.base.host ?? "")")
                 }
             }
-            .task { if let st = try? await API.shared.settings(), let g = st.sessionGapMin { session.gapMin = g } }   // 쉬는 시간 설정 읽기 (2026-12-04)
+            .task { if let st = try? await API.shared.settings() { if let g = st.sessionGapMin { session.gapMin = g }; gapDays = st.rewriteGapDays } }   // 쉬는 시간·다시 쓰기 간격 설정 읽기 (2026-12-04 / 2026-12-23)
             .scrollContentBackground(.hidden)
             .background(Theme.desk.ignoresSafeArea())
             .navigationTitle("설정")
@@ -94,6 +110,12 @@ struct SettingsView: View {
                 Button("지우기", role: .destructive) { AppLog.shared.clear(); msg = "지웠다" }
             }
         }
+    }
+
+    /// 다시 쓰기 간격 저장: 그 필드만 보낸다(서버는 준 것만 바꾼다). 범위 밖이면 서버 400 문구를 그대로
+    private func setGapDays(_ d: Int) async {
+        do { let r = try await API.shared.putSettings(AppSettings(rewriteGapDays: d)); gapDays = r.rewriteGapDays ?? d; dayMsg = nil }
+        catch { dayMsg = error.localizedDescription }
     }
 
     private func upload() async {

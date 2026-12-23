@@ -144,30 +144,49 @@ struct DrillsView: View {
     @ObservedObject private var store = DrillStore.shared
     @ObservedObject private var net = Connectivity.shared
     @ObservedObject private var session = SessionModel.shared   // 공부 시작 전엔 답 입력란 대신 StartGate
-    @EnvironmentObject private var router: Router               // ✂ 줄 "기록 ↗" → 기록 탭
+    @EnvironmentObject private var router: Router               // ✂ 줄 "기록 ↗" → 기록 탭, 총평의 "이 갈래 다시 쓰기 →" → 약점 보기
     @FocusState private var focused: Bool
+    /// "약점" 보기(설계 16장 다시 쓰기): 탭 바가 5개라 응용 탭 안에 둔다. 총평의 "이 갈래 다시 쓰기 →"가 켠다
+    @AppStorage("lbn_drills_weak") private var weakMode = false
+    @StateObject private var weak = WeakModel()
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    NotebookHead(tab: "\(m.position) / \(m.setSize)") {
+                    NotebookHead(tab: weakMode ? (weak.shownItems.isEmpty ? "다시 쓰기" : "오늘 \(weak.doneToday) / \(weak.shownItems.count)") : "\(m.position) / \(m.setSize)") {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("응용")
-                            HStack(spacing: 10) {
-                                ForEach([5, 10, 20], id: \.self) { n in
-                                    Tiny(title: "\(n)문장", color: m.setSize == n ? Theme.ink : Theme.pencil, size: 19) { Task { await m.changeSet(n) } }
-                                        .overlay(alignment: .bottom) { if m.setSize == n { Rectangle().fill(Theme.red).frame(height: 2) } }
+                            HStack(spacing: 14) {
+                                Text("응용")
+                                HStack(spacing: 10) {
+                                    Tiny(title: "응용", color: weakMode ? Theme.pencil : Theme.ink, size: 19) { weakMode = false; Task { await m.start(); focused = true } }
+                                        .overlay(alignment: .bottom) { if !weakMode { Rectangle().fill(Theme.red).frame(height: 2) } }
+                                    Tiny(title: "약점", color: weakMode ? Theme.ink : Theme.pencil, size: 19) { weakMode = true; Task { await weak.load(kind: router.weakKind) } }
+                                        .overlay(alignment: .bottom) { if weakMode { Rectangle().fill(Theme.red).frame(height: 2) } }
                                 }
-                                Tiny(title: "미리 받기", size: 17) { Task { await m.prefetch() } }
-                                if store.remainingOffline > 0 { MutedText(text: "받아 둔 \(store.remainingOffline)") }
-                                if let msg = m.prefetchMsg { MutedText(text: msg) }
+                            }
+                            if weakMode {
+                                Text("틀렸던 내 문장을 갈래별로 다시 쓴다").font(Theme.hand(17)).foregroundStyle(Theme.pencil)
+                            } else {
+                                HStack(spacing: 10) {
+                                    ForEach([5, 10, 20], id: \.self) { n in
+                                        Tiny(title: "\(n)문장", color: m.setSize == n ? Theme.ink : Theme.pencil, size: 19) { Task { await m.changeSet(n) } }
+                                            .overlay(alignment: .bottom) { if m.setSize == n { Rectangle().fill(Theme.red).frame(height: 2) } }
+                                    }
+                                    Tiny(title: "미리 받기", size: 17) { Task { await m.prefetch() } }
+                                    if store.remainingOffline > 0 { MutedText(text: "받아 둔 \(store.remainingOffline)") }
+                                    if let msg = m.prefetchMsg { MutedText(text: msg) }
+                                }
                             }
                         }
                     }
-                    if !store.graded.isEmpty { gradedSummary.padding(.bottom, 10) }
-                    Paper { paper }
-                    if !m.recent.isEmpty { recentList.padding(.top, 28).id("recent-end") }
+                    if weakMode {
+                        Paper { WeakSection(m: weak) }
+                    } else {
+                        if !store.graded.isEmpty { gradedSummary.padding(.bottom, 10) }
+                        Paper { paper }
+                        if !m.recent.isEmpty { recentList.padding(.top, 28).id("recent-end") }
+                    }
                 }
                 .padding(EdgeInsets(top: 14, leading: 10, bottom: 40, trailing: 10))
                 .readableWidth()
@@ -176,8 +195,9 @@ struct DrillsView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Theme.desk.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: router.weakRequest) { _, _ in weakMode = true; Task { await weak.load(kind: router.weakKind) } }
             .task {
-                await m.start(); focused = true
+                if weakMode { await weak.load(kind: router.weakKind) } else { await m.start(); focused = true }   // 약점 보기면 응용 문제를 내지 않는다(Claude 호출)
                 if session.sessions.isEmpty { await session.load() }   // 최근 응용 목록의 ✂ 줄에 쓸 세션 목록
                 #if DEBUG
                 // 화면 확인용: LBN_AUTOANSWER=1 이면 첫 문제에 답을 넣고 바로 제출한다 (채점 중 상태·멈추기 버튼 확인용, 모의 채점이 8초 걸린다)
@@ -190,7 +210,7 @@ struct DrillsView: View {
                 }
                 #endif
             }
-            .refreshable { await m.loadRecent() }
+            .refreshable { if weakMode { await weak.load(kind: weak.list?.kind ?? router.weakKind) } else { await m.loadRecent() } }
         }
     }
 

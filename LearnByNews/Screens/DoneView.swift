@@ -90,6 +90,14 @@ final class DoneModel: ObservableObject {
         } catch { err = error.localizedDescription }
     }
 
+    /// 들고 갈 한 줄을 다음 공책 첫 장에 붙일지 (설계 16장, PUT /api/reviews/:id/carry). 먼저 바꿔 보이고 실패하면 되돌린다. 온라인에서만
+    func pinCarry(_ r: Review, _ pinned: Bool) async {
+        guard let i = data?.reviews.firstIndex(where: { $0.id == r.id }), let old = data?.reviews[i].carry?.pinned else { return }
+        data?.reviews[i].carry?.pinned = pinned; err = nil
+        do { try await API.shared.pinCarry(r.id, pinned: pinned); AppLog.shared.info("done", "pin carry", ["review": r.id, "pinned": "\(pinned)"]) }
+        catch { data?.reviews[i].carry?.pinned = old; err = error.localizedDescription }
+    }
+
     func requestReview() async {
         guard let d = data, !reviewing else { return }
         guard Connectivity.shared.isOnline else { reviewErr = onlineOnlyMessage; return }
@@ -325,7 +333,7 @@ struct DoneView: View {
         let latest = m.reviewing ? nil : d.reviews.first
         let older = m.reviewing ? d.reviews : Array(d.reviews.dropFirst())
 
-        return ScrollView {
+        return ScrollViewReader { proxy in ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 NotebookHead(tab: "마지막 장") {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -361,8 +369,9 @@ struct DoneView: View {
 
                     BlankLine()
                     Entry {
-                        Text("총평").font(Theme.print(16)).italic().foregroundStyle(Theme.pencil).modifier(RuledText(uiFont: Theme.printUI(16), lh: Theme.lh))
-                        if let latest { reviewBlock(latest) }
+                        // 들고 온 한 줄이나 또 나온 것이 있으면 "총평 — 지난 공책에서 이어서" (설계 16장)
+                        Text(latest?.isContinued == true ? "총평 — 지난 공책에서 이어서" : "총평").font(Theme.print(16)).italic().foregroundStyle(Theme.pencil).modifier(RuledText(uiFont: Theme.printUI(16), lh: Theme.lh)).id("done-review")
+                        if let latest { reviewBlock(latest, live: true) }
                         else if m.reviewing { Text(d.reviews.isEmpty ? "선생님이 총평 쓰는 중… ✎\u{FE0E}" : "선생님이 \(d.reviews.count + 1)회차 총평 쓰는 중… ✎\u{FE0E}").pencil() }
                         else { Text(remaining > 0 ? "다 끝나면 총평이 나온다" : "총평 없음").pencil() }
                         if let e = m.reviewErr {
@@ -478,7 +487,14 @@ struct DoneView: View {
             }
             .padding(EdgeInsets(top: 8, leading: 10, bottom: 40, trailing: 10))
                 .readableWidth()
+            Color.clear.frame(height: 1).id("done-bottom")
         }
+        .task {
+            #if DEBUG
+            // 화면 확인용: LBN_AUTOSCROLL=bottom|done-review 이면 1.5초 뒤 맨 아래 / 총평 머리로 (총평 아랫부분 확인용)
+            if let t = ProcessInfo.processInfo.environment["LBN_AUTOSCROLL"], t == "bottom" || t == "done-review" { try? await Task.sleep(for: .seconds(1.5)); withAnimation { proxy.scrollTo(t == "bottom" ? "done-bottom" : t, anchor: t == "bottom" ? .bottom : .top) } }
+            #endif
+        } }
     }
 
     /// 엮은 문장으로 이동: 그 공책의 열람 화면(같은 공책이면 그 문장이 펼쳐진 열람)
@@ -491,24 +507,48 @@ struct DoneView: View {
         guard let d = m.data, let refs = r.refs else { return nil }
         return ReviewRefs(refs: refs, valid: Set(d.sentences.map(\.id)))
     }
+    /// "N번" 링크가 있으면 링크 글, 없으면 글자 그대로
+    private func refText(_ t: String, _ refs: ReviewRefs?, color: Color = Theme.red) -> Text { refs.map { Text($0.attributed(t, color: color)) } ?? Text(t) }
+    private func patternLine(_ p: ReviewPattern, _ refs: ReviewRefs?) -> some View {
+        (refText(p.title, refs).underline(true, color: Theme.red) + Text("  ") + refText(p.detail, refs)).redpen().tint(Theme.red)
+    }
+    /// 이어지는 총평 (설계 16장, 웹 Done.tsx ReviewBlock): 요약 → 들고 온 한 줄(+결과 도장·근거) → 또 나온 것(지난 공책 줄 + "이 갈래 다시 쓰기 →") → 처음 보인 것 → 칭찬 → 견주어 → 들고 갈 한 줄(붙여 두기 체크는 최신 총평에만).
+    /// 옛 총평(carried·before가 없는 것)은 제목 줄 없이 예전 모양 그대로
     @ViewBuilder
-    private func reviewBlock(_ r: Review) -> some View {
+    private func reviewBlock(_ r: Review, live: Bool = false) -> some View {
         let refs = reviewRefs(r)
+        let again = r.patterns.filter { $0.isAgain }
+        let first = r.patterns.filter { !$0.isAgain }
+        let cont = r.carried != nil || !again.isEmpty
         Group {
-            if let refs {
-                Text(refs.attributed(r.summary, color: Theme.red)).redpen(size: 24).tint(Theme.red)
-                ForEach(Array(r.patterns.enumerated()), id: \.offset) { _, p in
-                    (Text(refs.attributed(p.title, color: Theme.red)).underline(true, color: Theme.red) + Text("  ") + Text(refs.attributed(p.detail, color: Theme.red))).redpen().tint(Theme.red)
-                }
-                if !r.praise.isEmpty { Text(refs.attributed(r.praise, color: Theme.grade(.A))).handLine(size: 22, color: Theme.grade(.A)).tint(Theme.grade(.A)) }
-            } else {
-                Text(r.summary).redpen(size: 24)
-                ForEach(Array(r.patterns.enumerated()), id: \.offset) { _, p in
-                    (Text(p.title).underline(true, color: Theme.red) + Text("  ") + Text(p.detail)).redpen()
-                }
-                if !r.praise.isEmpty { Text(r.praise).handLine(size: 22, color: Theme.grade(.A)) }
+            refText(r.summary, refs).redpen(size: 24).tint(Theme.red)
+            if let c = r.carried {
+                HStack(alignment: .firstTextBaseline, spacing: 10) { ReviewSection(title: "들고 온 한 줄"); CarryStamp(text: c.resultLabel, color: CarryStamp.color(for: c.result)).padding(.top, Theme.lh) }
+                CarryNote(line: c.line, from: "\(c.fromTitle)의 총평에서 · \(c.fromAt.kstMonthDay)")
+                if !c.note.isEmpty { refText(c.note, refs).redpen().tint(Theme.red) }
             }
+            if !again.isEmpty { ReviewSection(title: "또 나온 것") }
+            ForEach(Array(again.enumerated()), id: \.offset) { _, p in
+                patternLine(p, refs)
+                FlowLayout(spacing: 12, rowSpacing: 0) {
+                    (Text("지난 공책  ").foregroundColor(Theme.placeholder) + Text(p.before ?? "")).handLine(size: 20, color: Theme.pencil)
+                    if let k = p.kind, k != .other { Tiny(title: "이 갈래 다시 쓰기 →\u{FE0E}", color: Theme.red, size: 19) { router.openWeak(k) }.frame(height: Theme.lh) }
+                }
+            }
+            if cont, !first.isEmpty { ReviewSection(title: "처음 보인 것") }
+            ForEach(Array(first.enumerated()), id: \.offset) { _, p in patternLine(p, refs) }
+            if !r.praise.isEmpty { refText(r.praise, refs, color: Theme.grade(.A)).handLine(size: 22, color: Theme.grade(.A)).tint(Theme.grade(.A)) }
             ReviewCompareView(c: r.compare, size: 22, refs: refs)   // 지난 회차와 견주어 (2026-11-23)
+            if let c = r.carry {
+                ReviewSection(title: "다음 공책에 들고 갈 한 줄")
+                CarryNote(line: c.line, off: !c.pinned)
+                FlowLayout(spacing: 20, rowSpacing: 0) {
+                    if live {
+                        Tiny(title: "\(c.pinned ? "☑" : "☐")\u{FE0E} 다음 공책 첫 장에 붙여 두기", color: c.pinned ? Theme.ink : Theme.pencil, size: 19) { Task { await m.pinCarry(r, !c.pinned) } }.frame(height: Theme.lh)
+                    }
+                    if let k = c.kind, k != .other { Tiny(title: "지금 이 갈래 다시 쓰기 →\u{FE0E}", color: Theme.red, size: 19) { router.openWeak(k) }.frame(height: Theme.lh) }
+                }
+            }
         }
         // "N번" 링크 → 그 문장이 펼쳐진 열람 (웹 /a/:id?s=문장id)
         .environment(\.openURL, OpenURLAction { url in

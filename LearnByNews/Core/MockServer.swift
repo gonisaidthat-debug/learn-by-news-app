@@ -32,7 +32,7 @@ final class MockServer: URLProtocol {
         let env = ProcessInfo.processInfo.environment
         let slow = env["LBN_AUTOSUBMIT"] != nil ? 8.0 : 1.5
         let slowDrill = (env["LBN_AUTOANSWER"] != nil || env["LBN_AUTOTRY"] != nil) ? 8.0 : 1.5   // 응용 채점(멈추기 확인용)
-        let delay: Double = (path.hasSuffix("/attempts") && body["skip"] == nil) ? slow : (path.hasSuffix("/answer") || path.hasSuffix("/drills/free")) ? slowDrill : path.hasSuffix("/review") ? 2 : path.hasSuffix("/structure") ? 2.5 : path.hasSuffix("/structure/sub") ? 2 : path.hasSuffix("/qa") ? 2 : path.hasSuffix("/pattern") ? 2 : (path.hasSuffix("/marks") && env["LBN_AUTOMARK"] == "2") ? 8 : 0.15
+        let delay: Double = (path.hasSuffix("/attempts") && body["skip"] == nil) ? slow : (path.hasSuffix("/answer") || path.hasSuffix("/drills/free")) ? slowDrill : path.hasSuffix("/review") ? 2 : path.hasSuffix("/structure") ? 2.5 : path.hasSuffix("/structure/sub") ? 2 : path.hasSuffix("/qa") ? 2 : path.hasSuffix("/pattern") ? 2 : path.hasSuffix("/rewrites") ? 2 : path.hasSuffix("/rewrites/fresh") ? 2 : (path.hasSuffix("/marks") && env["LBN_AUTOMARK"] == "2") ? 8 : 0.15
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
             Self.lock.lock()
             let (code, json) = Self.state.handle(method: method, path: path, query: query, body: body)
@@ -76,6 +76,8 @@ struct MockState {
     // LBN_SESSION=1: 서버에도 시작점이 있는 상태(앱은 서버가 null이면 기기 캐시를 지우므로 둘이 맞아야 세션이 보인다)
     var sessionStart: Int64? = ProcessInfo.processInfo.environment["LBN_SESSION"] == "1" ? Date().ms - 600_000 : nil
     var gapMin = 30   // 쉬는 시간 설정(분). LBN_RESTED=1: 시작 60분 전, 마지막 채점 40분 전으로 보고(쉰 시간 넘김 확인용)
+    var gapDays = 3   // 다시 쓰기 간격(일, 설계 16장)
+    var rewrites: [[String: Any]] = []   // 다시 쓰기 행(웹 rewrites 표). LBN_WEAKSTAGE=1|2: s3·관용구 문장을 그 단계까지 잡아 둔 채로 시작
     var restedLastAt: Int64? = ProcessInfo.processInfo.environment["LBN_RESTED"] == "1" ? Date().ms - 2_400_000 : nil
     var highlights: [[String: Any]] = []
     var seq = 100
@@ -86,11 +88,11 @@ struct MockState {
             ["id": "a1", "title": "Fed holds rates steady as inflation cools", "source": "https://example.com/fed", "created_at": now - 86_400_000],
             ["id": "a2", "title": "Seoul to expand bike lanes along Han River", "source": "", "created_at": now - 3 * 86_400_000],
         ]
-        let f1 = fb("B", issues: [["source": "held rates steady", "mine": "금리를 유지했다", "meaning": "금리를 동결했다", "why": "경제 기사에서는 '동결'이 관용 표현. 'hold steady'는 '변동 없이 유지하다'라는 뜻이고, 'keep rates on hold'도 같은 말이다. 'held rates steady'는 과거형. keep A steady는 '~을 그대로 유지하다'라는 뜻"]],
+        let f1 = fb("B", issues: [["source": "held rates steady", "mine": "금리를 유지했다", "meaning": "금리를 동결했다", "kind": "idiom", "why": "경제 기사에서는 '동결'이 관용 표현. 'hold steady'는 '변동 없이 유지하다'라는 뜻이고, 'keep rates on hold'도 같은 말이다. 'held rates steady'는 과거형. keep A steady는 '~을 그대로 유지하다'라는 뜻"]],
                     ref: "연준은 수요일 기준금리를 동결하며 물가 상승세가 계속 둔화하고 있다고 밝혔다.",
                     expr: [["phrase": "hold rates steady", "meaning": "금리를 동결하다"], ["phrase": "cool", "meaning": "(물가 등이) 둔화하다"]])
         let f2 = fb("A", ref: "파월 의장은 위원회가 서두르지 않는다고 말했다.", expr: [["phrase": "in no hurry", "meaning": "서두르지 않는"]])
-        let f3 = fb("D", issues: [["source": "weighed on", "mine": "무게를 실었다", "meaning": "부담을 주었다", "why": "weigh on은 압박·부담의 뜻"]],
+        let f3 = fb("D", issues: [["source": "weighed on", "mine": "무게를 실었다", "meaning": "부담을 주었다", "kind": "idiom", "why": "weigh on은 압박·부담의 뜻"]],
                     ref: "높은 차입 비용은 주택 시장에 부담을 주었다.", expr: [["phrase": "weigh on", "meaning": "~에 부담을 주다"]])
         sentences = [
             ["id": "s1", "article_id": "a1", "idx": 0, "paragraph": 0, "text": "The Federal Reserve held rates steady on Wednesday, saying inflation continued to cool.",
@@ -108,7 +110,7 @@ struct MockState {
              "attempt": attempt("서울시는 2027년까지 한강을 따라 자전거 도로 40km를 추가한다.", fb("A", ref: "서울시는 2027년까지 한강변 자전거도로 40km를 늘린다.", expr: [["phrase": "add ~ km of", "meaning": "~km를 늘리다"]]), at: now - 600_000),
              "history": [attempt("서울은 2027년까지 한강 자전거길 40km를 더한다.", fb("B", ref: "서울시는 2027년까지 한강변 자전거도로 40km를 늘린다."), at: now - 2 * 86_400_000)]],
             ["id": "s8", "article_id": "a2", "idx": 1, "paragraph": 0, "text": "The city said the plan would ease congestion on weekends.",
-             "attempt": attempt("시는 이 계획이 주말 혼잡을 완화할 것이라고 말했다.", fb("B", issues: [["source": "ease congestion", "mine": "혼잡을 완화할", "meaning": "혼잡을 덜어 줄", "why": "자연스러운 어감"]], ref: "시는 이 계획이 주말 혼잡을 덜어 줄 것이라고 밝혔다."), at: now - 2 * 86_400_000 + 90_000), "history": []],
+             "attempt": attempt("시는 이 계획이 주말 혼잡을 완화할 것이라고 말했다.", fb("B", issues: [["source": "ease congestion", "mine": "혼잡을 완화할", "meaning": "혼잡을 덜어 줄", "kind": "small", "why": "자연스러운 어감"]], ref: "시는 이 계획이 주말 혼잡을 덜어 줄 것이라고 밝혔다."), at: now - 2 * 86_400_000 + 90_000), "history": []],
         ]
         phrases = [
             ["id": "p1", "phrase": "hold rates steady", "meaning": "금리를 동결하다", "seq": 1, "weight": 2, "note": "동결이라고 해석됨", "sentence_id": "s1", "article_id": "a1", "created_at": h, "sentence_text": sentences[0]["text"]!, "article_title": articles[0]["title"]!,
@@ -117,8 +119,22 @@ struct MockState {
             ["id": "p3", "phrase": "fully guaranteed (contract) with Box Plus/Minus (BPM) upside", "meaning": "(선수 계약이) 전액 보장되는, 방출되더라도 잔여 연봉을 모두 받는 — 박스스코어 기록으로 기여도를 추정하는", "seq": 3, "sentence_id": "s7", "article_id": "a2", "created_at": now - 86_400_000, "sentence_text": sentences[6]["text"]!, "article_title": articles[1]["title"]!, "mastered_at": NSNull()],   // 긴 표현·뜻 (줄바꿈 확인용)
         ]
         reviews = [["id": "r1", "article_id": "a2", "score": 90, "created_at": now - 2 * 86_400_000 + 200_000,
-                    "summary": "짧은 기사였지만 두 문장 모두 뜻을 정확히 옮겼다. 2번은 어순만 손보면 된다.", "patterns": [["title": "어감", "detail": "'완화하다'보다 '덜어 주다'처럼 우리말다운 표현을 고르면 좋다 (1, 2). 3번째 줄은 그대로."]], "praise": "1번에서 숫자와 단위를 빠뜨리지 않은 점이 좋다.",
-                    "refs": ["s7", "s8"]]]   // "N번" → 문장 id (2026-12-09)
+                    "summary": "짧은 기사였지만 두 문장 모두 뜻을 정확히 옮겼다. 2번은 어순만 손보면 된다.",
+                    // 이어지는 총평 (설계 16장): 어감은 처음 보인 것(before 빈 문자열), 관용구는 지난 공책에도 나온 것
+                    "patterns": [["title": "어감", "detail": "'완화하다'보다 '덜어 주다'처럼 우리말다운 표현을 고르면 좋다 (1, 2). 3번째 줄은 그대로.", "kind": "small", "before": ""],
+                                 ["title": "관용구를 낱말대로", "detail": "ease congestion을 '혼잡을 완화할'로 낱말대로 옮겼다 (2). 굳은 표현은 묶어서 뜻을 찾는다.", "kind": "idiom",
+                                  "before": "12월 20일 Fed holds rates steady — weighed on을 '무게를 실었다'로, 맞는 뜻은 '부담을 주었다'"]],
+                    "praise": "1번에서 숫자와 단위를 빠뜨리지 않은 점이 좋다.",
+                    "refs": ["s7", "s8"],   // "N번" → 문장 id (2026-12-09)
+                    "carried": ["line": "굳은 표현은 낱말대로 옮기기 전에 한 덩어리로 뜻을 찾는다", "kind": "idiom", "from_title": "Fed holds rates steady as inflation cools", "from_at": now - 3 * 86_400_000,
+                                "result": "partly", "note": "1번 add ~ km of는 잡았지만 2번 ease congestion은 또 낱말대로 옮겼다."],
+                    "carry": ["line": "동사구가 보이면 낱말 뜻을 더하지 말고 묶어서 사전을 본다", "kind": "idiom", "pinned": true]]]
+        // LBN_WEAKSTAGE=1: s3·관용구를 어제 한 번 잡음(간격 전). =2: 닷새 전·어제 두 번 잡아 새 문장 차례
+        if let st = ProcessInfo.processInfo.environment["LBN_WEAKSTAGE"].flatMap(Int.init) {
+            let note = "'weighed on'을 '부담을 주었다'로 잡았다. 이 갈래만 봤다."
+            if st >= 2 { rewrites.append(["id": "rw1", "sentence_id": "s3", "article_id": "a1", "kind": "idiom", "attempt_id": "", "fresh": NSNull(), "translation": "높은 차입 비용이 주택 시장에 부담을 줬다.", "caught": true, "note": note, "created_at": now - 5 * 86_400_000, "answered_at": now - 5 * 86_400_000]) }
+            if st >= 1 { rewrites.append(["id": "rw2", "sentence_id": "s3", "article_id": "a1", "kind": "idiom", "attempt_id": "", "fresh": NSNull(), "translation": "높은 차입 비용이 주택 시장에 부담을 주었다.", "caught": true, "note": note, "created_at": now - 86_400_000, "answered_at": now - 86_400_000]) }
+        }
         // LBN_COMPARE=1: r1에 "지난 회차와 견주어"가 있는 것처럼 (기록 탭·마지막 장 확인용)
         if ProcessInfo.processInfo.environment["LBN_COMPARE"] == "1" {
             reviews[0]["compare"] = ["better": ["관용구를 직역하던 버릇이 줄었다 — weigh on을 '부담을 주다'로 옮겼다.", "분사구문을 앞 절에 자연스럽게 붙였다."],
@@ -192,8 +208,80 @@ struct MockState {
     }
     private func sents(of aid: String) -> [[String: Any]] { sentences.filter { $0["article_id"] as? String == aid }.sorted { ($0["idx"] as! Int) < ($1["idx"] as! Int) } }
 
+    // MARK: 약점 (설계 16장, 웹 worker/weak.ts)
+    static let kindLabels: [String: String] = ["skeleton": "문장 뼈대", "modifier": "수식 범위", "logic": "연결·논리", "idiom": "관용구·구동사", "term": "전문 용어", "lookalike": "닮은 단어·다의어", "small": "작은 말", "other": "기타"]
+    static let kindOrder = ["skeleton", "modifier", "logic", "idiom", "term", "lookalike", "small"]
+    /// 한국 날짜로 며칠째인지
+    static func kday(_ ms: Int64) -> Int64 { (ms + 9 * 3_600_000) / 86_400_000 }
+    /// 지금 들고 있는 한 줄: 다른 공책의 가장 최근 총평이 남긴 것(붙여 두기를 껐으면 없다)
+    private func currentCarry(except aid: String) -> [String: Any]? {
+        for r in reviews.filter({ $0["article_id"] as? String != aid }).sorted(by: { ($0["created_at"] as! Int64) > ($1["created_at"] as! Int64) }) {
+            guard let c = r["carry"] as? [String: Any], let line = c["line"] as? String, !line.isEmpty else { continue }
+            if (c["pinned"] as? Bool) == false { return nil }
+            let title = articles.first { $0["id"] as? String == r["article_id"] as? String }?["title"] as? String ?? ""
+            return ["line": line, "kind": c["kind"] ?? "other", "from_title": title, "from_at": r["created_at"]!]
+        }
+        return nil
+    }
+    /// 다시 쓰기 문장 전부: 갈래가 붙은 지적이 있는 B/C/D 시도마다 (문장, 갈래) 하나. "그때" = 그 갈래로 걸린 가장 최근 번역. 단계는 rewrites 행 + 공책의 A로 센다
+    private func rewriteItems() -> [[String: Any]] {
+        var items: [String: [String: Any]] = [:]
+        var order: [String] = []
+        let allAttempts: (_ s: [String: Any]) -> [[String: Any]] = { s in (((s["history"] as? [[String: Any]]) ?? []) + [s["attempt"] as? [String: Any]].compactMap { $0 }).sorted { ($0["created_at"] as! Int64) < ($1["created_at"] as! Int64) } }
+        for s in sentences {
+            let title = articles.first { $0["id"] as? String == s["article_id"] as? String }?["title"] as? String ?? ""
+            for a in allAttempts(s) {
+                guard (a["void"] as? Bool) != true, let g = a["grade"] as? String, ["B", "C", "D"].contains(g), let f = a["feedback"] as? [String: Any] else { continue }
+                var by: [String: [[String: Any]]] = [:]
+                for i in (f["issues"] as? [[String: Any]]) ?? [] { if let k = i["kind"] as? String, k != "other" { by[k, default: []].append(i) } }
+                for (k, iss) in by {
+                    let key = "\(s["id"]!)|\(k)"
+                    if items[key] == nil { order.append(key) }
+                    items[key] = ["sentence_id": s["id"]!, "article_id": s["article_id"]!, "article_title": title, "kind": k, "text": s["text"]!, "missed_at": a["created_at"]!,
+                                  "then": ["attempt_id": a["id"] ?? "", "translation": a["translation"]!, "reference": f["reference"] ?? "", "issues": iss],
+                                  "stage": 0, "due_at": a["created_at"]!, "tries": [[String: Any]](), "fresh": NSNull()]
+                }
+            }
+        }
+        for r in rewrites.sorted(by: { ($0["created_at"] as! Int64) < ($1["created_at"] as! Int64) }) {
+            let key = "\(r["sentence_id"]!)|\(r["kind"]!)"
+            guard var it = items[key] else { continue }
+            let fresh = r["fresh"] as? [String: Any]
+            if r["answered_at"] == nil || r["answered_at"] is NSNull { if let fresh { it["fresh"] = ["id": r["id"]!, "text": fresh["text"]!] }; items[key] = it; continue }
+            var t: [String: Any] = ["id": r["id"]!, "translation": r["translation"] ?? "", "caught": (r["caught"] as? Bool) ?? false, "counted": false, "note": r["note"] ?? "", "answered_at": r["answered_at"]!]
+            if let fresh { t["fresh_text"] = fresh["text"]; t["fresh_reference"] = fresh["reference"] }
+            var tries = it["tries"] as! [[String: Any]]; tries.append(t); it["tries"] = tries
+            items[key] = it
+        }
+        for key in order {
+            var it = items[key]!
+            let sid = it["sentence_id"] as! String, missed = it["missed_at"] as! Int64
+            let s = sentences.first { $0["id"] as? String == sid }!
+            // 걸린 뒤 공책에서 다시 써서 A를 받았으면 그 첫 A를 "한 번 잡음"으로 친다
+            let again = allAttempts(s).filter { ($0["grade"] as? String) == "A" && ($0["void"] as? Bool) != true }.compactMap { $0["created_at"] as? Int64 }.filter { $0 > missed }.min()
+            if let again { it["caught_at"] = again }
+            var stage = 0; var last: Int64 = 0; var noted = again == nil
+            var tries = it["tries"] as! [[String: Any]]
+            for i in tries.indices {
+                let at = tries[i]["answered_at"] as! Int64
+                if !noted, let again, at >= again { noted = true; if stage == 0 { stage = 1; last = again } }
+                if stage == 3 { continue }
+                let caught = tries[i]["caught"] as! Bool
+                if tries[i]["fresh_text"] != nil { if stage == 2, caught { stage = 3; tries[i]["counted"] = true }; continue }   // 새 문장에서 걸리면 그 단계에 머문다
+                if !caught { stage = 0; tries[i]["counted"] = true; continue }   // 내 문장에서 또 걸리면 처음으로
+                if stage == 0 { stage = 1; last = at; tries[i]["counted"] = true }
+                else if stage == 1, Self.kday(at) - Self.kday(last) >= Int64(gapDays) { stage = 2; tries[i]["counted"] = true }   // 간격 전에 잡은 것은 연습으로만
+            }
+            if !noted, let again { noted = true; if stage == 0 { stage = 1; last = again } }
+            it["tries"] = tries; it["stage"] = stage
+            it["due_at"] = stage == 3 ? NSNull() : stage == 1 ? (Self.kday(last) + Int64(gapDays)) * 86_400_000 - 9 * 3_600_000 : stage == 2 ? Int64(0) : missed
+            items[key] = it
+        }
+        return order.map { items[$0]! }
+    }
+
     mutating func handle(method: String, path: String, query: String, body: [String: Any]) -> (Int, Any) {
-        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain", "pattern", "sub"]
+        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain", "pattern", "sub", "reviews", "carry", "rewrites", "fresh"]
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
@@ -236,6 +324,7 @@ struct MockState {
             let keys = Set((a["phrases"] as! [[String: Any]]).map { $0["phrase"] as! String } + (a["highlights"] as! [[String: Any]]).map { $0["span"] as! String })
             for d in drills where !(d["feedback"] is NSNull) { let ph = d["phrase"] as! String; if keys.contains(ph) { counts[ph, default: 0] += 1 } }
             a["drill_counts"] = counts
+            a["carried"] = currentCarry(except: id) ?? NSNull()   // 지금 들고 있는 한 줄 (설계 16장)
             return (200, a)
         case "PATCH /api/articles/:id":
             if let i = articles.firstIndex(where: { $0["id"] as? String == id }) { for (k, v) in body { articles[i][k] = v } }
@@ -610,10 +699,71 @@ struct MockState {
             let lastAt: Any = restedLastAt ?? graded.max() ?? NSNull()
             return (200, ["started_at": st, "last_at": lastAt, "gap_min": gapMin, "now": Date().ms])
         case "GET /api/settings":
-            return (200, ["session_gap_min": gapMin])
+            return (200, ["session_gap_min": gapMin, "rewrite_gap_days": gapDays])
         case "PUT /api/settings":
-            guard let g = body["session_gap_min"] as? Int, (5...600).contains(g) else { return (400, ["error": "쉬는 시간은 5~600분"]) }
-            gapMin = g; return (200, ["ok": true, "session_gap_min": g])
+            // 준 것만 바꾼다 (2026-12-23)
+            if let g = body["session_gap_min"] { guard let g = g as? Int, (5...600).contains(g) else { return (400, ["error": "쉬는 시간은 5~600분"]) }; gapMin = g }
+            if let d = body["rewrite_gap_days"] { guard let d = d as? Int, (1...30).contains(d) else { return (400, ["error": "다시 쓰기 간격은 1~30일"]) }; gapDays = d }
+            return (200, ["ok": true, "session_gap_min": gapMin, "rewrite_gap_days": gapDays])
+        case "PUT /api/reviews/:id/carry":
+            guard let i = reviews.firstIndex(where: { $0["id"] as? String == id }) else { return (404, ["error": "없는 총평"]) }
+            guard var c = reviews[i]["carry"] as? [String: Any], !((c["line"] as? String) ?? "").isEmpty else { return (404, ["error": "들고 갈 한 줄이 없는 총평"]) }
+            let v = (body["pinned"] as? Bool) ?? true
+            c["pinned"] = v; reviews[i]["carry"] = c
+            return (200, ["ok": true, "pinned": v])
+        case "GET /api/rewrites":
+            let all = rewriteItems(); let nowMs = Date().ms
+            let isDue: ([String: Any]) -> Bool = { it in (it["stage"] as! Int) != 3 && ((it["due_at"] as? Int64) ?? 0) <= nowMs }
+            let today: ([String: Any]) -> Bool = { it in (it["tries"] as! [[String: Any]]).contains { Self.kday($0["answered_at"] as! Int64) == Self.kday(nowMs) } }
+            let kinds = Self.kindOrder.map { k -> [String: Any] in
+                let xs = all.filter { $0["kind"] as? String == k }
+                return ["kind": k, "label": Self.kindLabels[k]!, "total": xs.count, "due": xs.filter(isDue).count, "todo": xs.filter { ($0["stage"] as! Int) == 0 }.count,
+                        "going": xs.filter { [1, 2].contains($0["stage"] as! Int) }.count, "done": xs.filter { ($0["stage"] as! Int) == 3 }.count]
+            }
+            var params: [String: String] = [:]
+            for kv in query.split(separator: "&") { let p = kv.split(separator: "=", maxSplits: 1).map(String.init); if p.count == 2 { params[p[0]] = p[1].removingPercentEncoding } }
+            var kind = params["kind"].flatMap { $0.isEmpty ? nil : $0 }
+            if kind == nil {
+                // 갈래를 안 고르고 들어오면 들고 있는 한 줄의 갈래(차례인 문장이 있을 때), 아니면 차례가 가장 많은 갈래
+                if let ck = currentCarry(except: "")?["kind"] as? String, let kk = kinds.first(where: { $0["kind"] as? String == ck }), (kk["due"] as! Int) > 0 { kind = ck }
+                else { kind = kinds.max { ($0["due"] as! Int) < ($1["due"] as! Int) }?["kind"] as? String }
+            }
+            var items = all.filter { $0["kind"] as? String == kind && (today($0) || isDue($0)) }
+            // 오늘 한 것 → 새 문장 차례 → 간격이 지난 것 → 최근에 걸린 것
+            let rank: ([String: Any]) -> (Int, Int64) = { it in let st = it["stage"] as! Int; return (today(it) ? 0 : st == 2 ? 1 : st == 1 ? 2 : 3, -(it["missed_at"] as! Int64)) }
+            items.sort { let a = rank($0), b = rank($1); return a.0 != b.0 ? a.0 < b.0 : a.1 < b.1 }
+            let nextAt = all.filter { $0["kind"] as? String == kind && !isDue($0) && !($0["due_at"] is NSNull) }.compactMap { $0["due_at"] as? Int64 }.min()
+            return (200, ["gap_days": gapDays, "kind": kind ?? NSNull(), "kinds": kinds, "items": Array(items.prefix(40)), "next_at": nextAt ?? NSNull()])
+        case "POST /api/rewrites":
+            guard let sid = body["sentence_id"] as? String, let kind = body["kind"] as? String, let tr = (body["translation"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty else { return (400, ["error": "sentence_id·kind·translation이 필요하다"]) }
+            guard let it = rewriteItems().first(where: { $0["sentence_id"] as? String == sid && $0["kind"] as? String == kind }) else { return (404, ["error": "다시 쓸 문장이 아니다"]) }
+            let issues = (it["then"] as! [String: Any])["issues"] as! [[String: Any]]
+            let meaning = issues.first?["meaning"] as? String ?? "", source = issues.first?["source"] as? String ?? ""
+            // 모의 채점: 맞는 뜻이 그대로 들어 있으면 잡은 것으로(그 갈래만 본다)
+            let caught = tr.contains(meaning)
+            let note = caught ? "'\(source)'를 '\(meaning)'으로 잡았다. 이 갈래만 봤다." : "'\(source)'를 또 낱말대로 읽었다. 뜻은 알려 주지 않는다 — 이 갈래 하나만 봤고 다른 데는 보지 않았다."
+            let nowMs = Date().ms
+            var rid: String
+            if let fid = body["fresh_id"] as? String {
+                guard let i = rewrites.firstIndex(where: { $0["id"] as? String == fid && ($0["answered_at"] == nil || $0["answered_at"] is NSNull) }) else { return (400, ["error": "그 새 문장은 없거나 이미 풀었다"]) }
+                rewrites[i]["translation"] = tr; rewrites[i]["caught"] = caught; rewrites[i]["note"] = note; rewrites[i]["answered_at"] = nowMs; rid = fid
+            } else {
+                rid = nextId("rw")
+                rewrites.append(["id": rid, "sentence_id": sid, "article_id": it["article_id"]!, "kind": kind, "attempt_id": (it["then"] as! [String: Any])["attempt_id"]!, "fresh": NSNull(), "translation": tr, "caught": caught, "note": note, "created_at": nowMs, "answered_at": nowMs])
+            }
+            let item = rewriteItems().first { $0["sentence_id"] as? String == sid && $0["kind"] as? String == kind }!
+            let counted = (item["tries"] as! [[String: Any]]).first { $0["id"] as? String == rid }?["counted"] as? Bool ?? false
+            return (200, ["id": rid, "caught": caught, "counted": counted, "note": note, "item": item])
+        case "POST /api/rewrites/fresh":
+            guard let sid = body["sentence_id"] as? String, let kind = body["kind"] as? String else { return (400, ["error": "sentence_id·kind가 필요하다"]) }
+            guard let it = rewriteItems().first(where: { $0["sentence_id"] as? String == sid && $0["kind"] as? String == kind }) else { return (404, ["error": "다시 쓸 문장이 아니다"]) }
+            if let f = it["fresh"] as? [String: Any] { return (200, f) }   // 안 푼 새 문장이 있으면 그것
+            guard (it["stage"] as! Int) == 2 else { return (400, ["error": "두 번 잡은 문장이 아니다"]) }
+            let issues = (it["then"] as! [String: Any])["issues"] as! [[String: Any]]
+            let fid = nextId("rw")
+            let fresh: [String: Any] = ["text": "Rising costs have weighed on small businesses this year.", "trap": issues.first?["source"] ?? "", "meaning": issues.first?["meaning"] ?? "", "reference": "오르는 비용이 올해 소상공인들에게 부담을 주었다."]
+            rewrites.append(["id": fid, "sentence_id": sid, "article_id": it["article_id"]!, "kind": kind, "attempt_id": (it["then"] as! [String: Any])["attempt_id"]!, "fresh": fresh, "translation": NSNull(), "caught": NSNull(), "note": NSNull(), "created_at": Date().ms, "answered_at": NSNull()])
+            return (200, ["id": fid, "text": fresh["text"]!])
         case "PUT /api/session-start":
             let t = (body["started_at"] as? NSNumber)?.int64Value ?? 0
             if let last = sessions.compactMap({ ($0["started_at"] as? NSNumber)?.int64Value }).max(), t <= last {

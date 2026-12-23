@@ -5,13 +5,25 @@ enum Grade: String, Codable, CaseIterable, Hashable {
     static let points: [Grade: Int] = [.A: 100, .B: 80, .C: 50, .D: 20]
 }
 
+/// 약점 갈래 (설계 16장, 2026-12-23). 왜 그렇게 읽게 됐는지(원인)로 나눈다. 목록은 고정 — 웹 `KINDS`와 같이 바꾼다
+enum WeakKind: String, Codable, CaseIterable, Hashable {
+    case skeleton, modifier, logic, idiom, term, lookalike, small, other
+    var label: String {
+        switch self {
+        case .skeleton: return "문장 뼈대"; case .modifier: return "수식 범위"; case .logic: return "연결·논리"; case .idiom: return "관용구·구동사"
+        case .term: return "전문 용어"; case .lookalike: return "닮은 단어·다의어"; case .small: return "작은 말"; case .other: return "기타"
+        }
+    }
+}
+
 struct Issue: Codable, Hashable {
     var source: String
     var mine: String
     var meaning: String
     var why: String
+    var kind: WeakKind?        // 약점 갈래. 2026-12-23 뒤의 채점에만 있다(소급 분류된 옛 지적 포함). 모르는 값이면 nil
 
-    init(source: String, mine: String, meaning: String, why: String) { self.source = source; self.mine = mine; self.meaning = meaning; self.why = why }
+    init(source: String, mine: String, meaning: String, why: String, kind: WeakKind? = nil) { self.source = source; self.mine = mine; self.meaning = meaning; self.why = why; self.kind = kind }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -19,6 +31,7 @@ struct Issue: Codable, Hashable {
         mine = try c.decodeIfPresent(String.self, forKey: .mine) ?? ""
         meaning = try c.decodeIfPresent(String.self, forKey: .meaning) ?? ""
         why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
+        kind = try? c.decodeIfPresent(WeakKind.self, forKey: .kind)
     }
 }
 
@@ -117,6 +130,67 @@ struct Phrase: Codable, Identifiable, Hashable {
 struct ReviewPattern: Codable, Hashable {
     var title: String
     var detail: String
+    var kind: WeakKind?        // 약점 갈래 (2026-12-23 뒤의 총평에만)
+    var before: String?        // 지난 공책에서 어땠는지 한 줄. 있으면 "또 나온 것", 비었거나 없으면 "처음 보인 것"
+    var isAgain: Bool { !(before ?? "").isEmpty }
+
+    init(title: String, detail: String, kind: WeakKind? = nil, before: String? = nil) { self.title = title; self.detail = detail; self.kind = kind; self.before = before }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        kind = try? c.decodeIfPresent(WeakKind.self, forKey: .kind)
+        before = try? c.decodeIfPresent(String.self, forKey: .before)
+    }
+}
+
+/// 이 공책에 들고 온 한 줄과 이번 결과 (다른 공책의 총평이 남긴 것, 설계 16장). result: caught 잡았다 · partly 반쯤 · missed 또 걸렸다 · none 나올 일이 없었다
+struct ReviewCarried: Codable, Hashable {
+    var line: String
+    var kind: WeakKind?
+    var fromTitle: String
+    var fromAt: Int64
+    var result: String
+    var note: String
+    var resultLabel: String { ["caught": "잡았다", "partly": "반쯤", "missed": "또 걸렸다", "none": "나올 일이 없었다"][result] ?? result }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        line = try c.decodeIfPresent(String.self, forKey: .line) ?? ""
+        kind = try? c.decodeIfPresent(WeakKind.self, forKey: .kind)
+        fromTitle = try c.decodeIfPresent(String.self, forKey: .fromTitle) ?? ""
+        fromAt = try c.decodeIfPresent(Int64.self, forKey: .fromAt) ?? 0
+        result = try c.decodeIfPresent(String.self, forKey: .result) ?? "none"
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+    }
+    init(line: String, kind: WeakKind?, fromTitle: String, fromAt: Int64, result: String, note: String) { self.line = line; self.kind = kind; self.fromTitle = fromTitle; self.fromAt = fromAt; self.result = result; self.note = note }
+}
+/// 다음 공책에 들고 갈 한 줄. pinned = 다음 공책 첫 장에 붙일지 (PUT /api/reviews/:id/carry)
+struct ReviewCarry: Codable, Hashable {
+    var line: String
+    var kind: WeakKind?
+    var pinned: Bool
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        line = try c.decodeIfPresent(String.self, forKey: .line) ?? ""
+        kind = try? c.decodeIfPresent(WeakKind.self, forKey: .kind)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? true
+    }
+    init(line: String, kind: WeakKind?, pinned: Bool) { self.line = line; self.kind = kind; self.pinned = pinned }
+}
+/// 지금 들고 있는 한 줄 (GET /api/articles/:id 의 carried): 다른 공책의 가장 최근 총평이 남긴 것. 붙여 두기를 껐으면 null
+struct Carried: Codable, Hashable {
+    var line: String
+    var kind: WeakKind?
+    var fromTitle: String
+    var fromAt: Int64
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        line = try c.decodeIfPresent(String.self, forKey: .line) ?? ""
+        kind = try? c.decodeIfPresent(WeakKind.self, forKey: .kind)
+        fromTitle = try c.decodeIfPresent(String.self, forKey: .fromTitle) ?? ""
+        fromAt = try c.decodeIfPresent(Int64.self, forKey: .fromAt) ?? 0
+    }
+    init(line: String, kind: WeakKind?, fromTitle: String, fromAt: Int64) { self.line = line; self.kind = kind; self.fromTitle = fromTitle; self.fromAt = fromAt }
 }
 
 /// 총평의 "지난 회차와 견주어" (2026-11-23): 좋아진 점 ↑ · 나빠진 점 ↓ · 달라진 점 =. 첫 회차·옛 총평은 없거나 전부 비어 있다
@@ -144,9 +218,14 @@ struct Review: Codable, Identifiable, Hashable {
     var compare: ReviewCompare?     // 지난 회차와 견주어 (없으면 nil)
     /// 총평의 "N번" → refs[N-1] 문장 id(2026-12-09). 채점된 문장만 센 것이라 순번(idx)과 다르다. 2026-12-09 전 총평(export)엔 없음
     var refs: [String]?
+    /// 이어지는 총평 (설계 16장, 2026-12-23 뒤의 총평에만): 들고 온 한 줄과 결과 · 다음 공책에 들고 갈 한 줄. 기기 캐시에는 안 남는다(오프라인엔 옛 모양)
+    var carried: ReviewCarried?
+    var carry: ReviewCarry?
+    /// "총평 — 지난 공책에서 이어서"로 보일지: 들고 온 한 줄이 있거나 또 나온 것이 있을 때
+    var isContinued: Bool { carried != nil || patterns.contains { $0.isAgain } }
 
-    init(id: String, score: Int?, createdAt: Int64, summary: String, patterns: [ReviewPattern], praise: String, compare: ReviewCompare? = nil, refs: [String]? = nil) {
-        self.id = id; self.score = score; self.createdAt = createdAt; self.summary = summary; self.patterns = patterns; self.praise = praise; self.compare = compare; self.refs = refs
+    init(id: String, score: Int?, createdAt: Int64, summary: String, patterns: [ReviewPattern], praise: String, compare: ReviewCompare? = nil, refs: [String]? = nil, carried: ReviewCarried? = nil, carry: ReviewCarry? = nil) {
+        self.id = id; self.score = score; self.createdAt = createdAt; self.summary = summary; self.patterns = patterns; self.praise = praise; self.compare = compare; self.refs = refs; self.carried = carried; self.carry = carry
     }
 
     init(from decoder: Decoder) throws {
@@ -159,6 +238,8 @@ struct Review: Codable, Identifiable, Hashable {
         praise = try c.decodeIfPresent(String.self, forKey: .praise) ?? ""
         compare = try? c.decodeIfPresent(ReviewCompare.self, forKey: .compare)
         refs = try? c.decodeIfPresent([String].self, forKey: .refs)
+        carried = try? c.decodeIfPresent(ReviewCarried.self, forKey: .carried)
+        carry = try? c.decodeIfPresent(ReviewCarry.self, forKey: .carry)
     }
 }
 
@@ -188,9 +269,10 @@ struct ArticleDetail: Codable, Identifiable, Hashable {
     var reviews: [Review]
     var highlights: [Highlight]
     var drillCounts: [String: Int]     // 표현(포스트잇 phrase·형광펜 span)별 채점 끝난 응용·자유 작문 수
+    var carried: Carried?              // 지금 들고 있는 한 줄 (설계 16장). 총평이 아직 없는 공책의 첫 장 맨 위에 붙는다. 캐시엔 안 남는다
 
-    init(id: String, title: String, source: String?, createdAt: Int64, sentences: [Sentence], phrases: [Phrase], reviews: [Review], highlights: [Highlight] = [], drillCounts: [String: Int] = [:]) {
-        self.id = id; self.title = title; self.source = source; self.createdAt = createdAt; self.sentences = sentences; self.phrases = phrases; self.reviews = reviews; self.highlights = highlights; self.drillCounts = drillCounts
+    init(id: String, title: String, source: String?, createdAt: Int64, sentences: [Sentence], phrases: [Phrase], reviews: [Review], highlights: [Highlight] = [], drillCounts: [String: Int] = [:], carried: Carried? = nil) {
+        self.id = id; self.title = title; self.source = source; self.createdAt = createdAt; self.sentences = sentences; self.phrases = phrases; self.reviews = reviews; self.highlights = highlights; self.drillCounts = drillCounts; self.carried = carried
     }
 
     init(from decoder: Decoder) throws {
@@ -204,6 +286,7 @@ struct ArticleDetail: Codable, Identifiable, Hashable {
         reviews = try c.decodeIfPresent([Review].self, forKey: .reviews) ?? []
         highlights = try c.decodeIfPresent([Highlight].self, forKey: .highlights) ?? []
         drillCounts = try c.decodeIfPresent([String: Int].self, forKey: .drillCounts) ?? [:]
+        carried = try? c.decodeIfPresent(Carried.self, forKey: .carried)
     }
 
     /// 등급 평균. 건너뜀 제외. 채점된 문장이 없으면 nil (웹 scoreOf와 동일)
@@ -509,8 +592,66 @@ struct PassState: Codable, Hashable { var done: [String]; var updatedAt: Int64? 
 /// 서버에 저장된 공부 세션 시작점 (GET /api/session-start)
 /// 서버 시작점(GET /api/session-start). 2026-12-04 쉬는 시간: last_at(마지막 채점 시각, 없으면 null)·gap_min(설정, 기본 30)·now(서버 시각). PUT 본문은 started_at만
 struct SessionStartState: Codable, Hashable { var startedAt: Int64; var lastAt: Int64? = nil; var gapMin: Int? = nil; var now: Int64? = nil }
-/// GET/PUT /api/settings (2026-12-04): 쉬는 시간(분, 5~600). 서버에 하나라 기기 공통
-struct AppSettings: Codable, Hashable { var sessionGapMin: Int? }
+/// GET/PUT /api/settings (2026-12-04): 쉬는 시간(분, 5~600). 서버에 하나라 기기 공통.
+/// 2026-12-23: 다시 쓰기 간격 `rewrite_gap_days`(일, 1~30, 기본 3). PUT은 보낸 필드만 바꾼다(nil은 안 보낸다)
+struct AppSettings: Codable, Hashable { var sessionGapMin: Int? = nil; var rewriteGapDays: Int? = nil }
+
+// MARK: - 약점: 다시 쓰기 (설계 16장, 2026-12-23)
+
+/// 다시 쓰기 한 번. counted = 단계가 바뀐 시도(간격 전에 또 잡은 것은 연습으로만). fresh_text가 있으면 새 문장에 쓴 것
+struct RewriteTry: Codable, Hashable, Identifiable {
+    var id: String
+    var translation: String
+    var caught: Bool
+    var counted: Bool
+    var note: String
+    var answeredAt: Int64
+    var freshText: String?
+    var freshReference: String?
+}
+struct RewriteThen: Codable, Hashable { var attemptId: String; var translation: String; var reference: String; var issues: [Issue] }
+struct RewriteFresh: Codable, Hashable { var id: String; var text: String }
+/// 틀렸던 내 문장 하나 = (문장, 갈래) 한 쌍. stage 0 아직 · 1 한 번 잡음 · 2 두 번 잡음(새 문장 차례) · 3 졸업
+struct RewriteItem: Codable, Hashable, Identifiable {
+    var sentenceId: String
+    var articleId: String
+    var articleTitle: String
+    var kind: WeakKind
+    var text: String
+    var missedAt: Int64
+    var then: RewriteThen
+    var stage: Int
+    var dueAt: Int64?
+    var tries: [RewriteTry]
+    var fresh: RewriteFresh?
+    var caughtAt: Int64?       // 걸린 뒤 공책에서 다시 써서 A를 받은 때. 서버가 한 번 잡음으로 친다
+    var id: String { "\(sentenceId)|\(kind.rawValue)" }
+    enum CodingKeys: String, CodingKey { case sentenceId, articleId, articleTitle, kind, text, missedAt, then, stage, dueAt, tries, fresh, caughtAt }
+}
+struct RewriteKindCount: Codable, Hashable, Identifiable {
+    var kind: WeakKind
+    var label: String
+    var total: Int
+    var due: Int
+    var todo: Int
+    var going: Int
+    var done: Int
+    var id: String { kind.rawValue }
+    enum CodingKeys: String, CodingKey { case kind, label, total, due, todo, going, done }
+}
+/// GET /api/rewrites?kind= : kinds는 일곱 갈래 전부, items는 고른 갈래의 것만(오늘 한 것 + 차례가 된 것, 최대 40). next_at = 아직 차례가 아닌 것 중 가장 이른 차례
+struct RewriteList: Codable, Hashable { var gapDays: Int; var kind: WeakKind?; var kinds: [RewriteKindCount]; var items: [RewriteItem]; var nextAt: Int64? }
+struct RewriteAnswer: Codable, Hashable { var id: String; var caught: Bool; var counted: Bool; var note: String; var item: RewriteItem }
+
+extension Int64 {
+    /// 한국 날짜로 며칠째인지 (간격은 시각이 아니라 날짜로 센다 — 웹 weak.ts dayOf)
+    var kstDay: Int64 { (self + 9 * 3_600_000) / 86_400_000 }
+    /// "12월 17일" (한국 시간, 웹 kDay)
+    var kstMonthDay: String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "ko_KR"); f.timeZone = TimeZone(identifier: "Asia/Seoul"); f.dateFormat = "M월 d일"
+        return f.string(from: Date(ms: self))
+    }
+}
 
 // MARK: - 책갈피 (서버에 하나)
 

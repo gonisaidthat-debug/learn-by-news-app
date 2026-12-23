@@ -1000,6 +1000,14 @@ struct NotebookView: View {
                         }
                     }
                     Paper {
+                        // 들고 온 한 줄 (설계 16장): 다른 공책의 총평이 남긴 것. 이 공책의 총평을 받기 전까지 첫 장 맨 위에 (회차 열람엔 없음)
+                        if let c = d.carried, d.reviews.isEmpty, m.roundShown == nil {
+                            Entry {
+                                Text("들고 온 한 줄").handLine(size: 20, color: Theme.ink)
+                                CarryNote(line: c.line, from: "\(c.fromTitle)의 총평에서")
+                            }
+                            .padding(.bottom, Theme.lh)
+                        }
                         ForEach(m.removed.filter { $0.afterId == nil }) { r in removedRow(r) }
                         ForEach(Array(d.sentences.prefix(upto).enumerated()), id: \.element.id) { i, x in
                             if i > 0, d.sentences[i - 1].paragraph != x.paragraph { BlankLine() }
