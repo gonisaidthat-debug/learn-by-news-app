@@ -33,11 +33,11 @@
 
 ### 타입
 ```
-Feedback   { grade, issues: [{source, mine, meaning, why}], reference, expressions: [{phrase, meaning}] }
+Feedback   { grade, issues: [{source, mine, meaning, why, kind?}], reference, expressions: [{phrase, meaning}] }   // kind = 약점 갈래(2026-12-23 뒤의 채점에만. 아래 "약점" 규칙)
 Attempt    { translation, grade, feedback: Feedback, created_at }
 Sentence   { id, idx, paragraph, text, attempt: Attempt|null, history: Attempt[] }   // history = 이전 시도, 오래된 순
 Phrase     { id, phrase, meaning, sentence_id, article_id, created_at, sentence_text?, article_title? }
-Review     { id, score: int|null, created_at, summary, patterns: [{title, detail}], praise }
+Review     { id, score: int|null, created_at, summary, patterns: [{title, detail, kind?, before?}], praise, carried?, carry? }   // kind·before·carried·carry는 2026-12-23 뒤의 총평에만(아래 "약점" 규칙)
 Session    { id, started_at, ended_at, attempts, score: int|null, articles: string[], created_at }
 Highlight  { id, sentence_id, article_id, start_word, end_word, span, answer: {meaning, why, similar}, note: string|null, created_at }
 Drill      { id, phrase_id, phrase, meaning, korean, created_at, kind: "prompt"|"free", sentence_id, answer, grade, feedback: {grade, used_expression, issues[{mine, better, why}], reference, reference_ko, note}|null, answered_at, reference? }
@@ -101,7 +101,11 @@ QuizItem   { key, kind: "issue"|"phrase"|"highlight", sentence_id, article_id, a
 | POST `/api/drills/free` | `{phrase, meaning?, phrase_id?, sentence_id?, answer}` | `Drill`(kind "free", feedback·reference 포함) — 한국어 원문 없이 표현을 써서 지은 내 문장을 채점(호출 1). 오프라인이면 큐(drill_free). **`drill_id`(클라이언트 UUID, 선택, 2026-11-18)**: 주면 그 id로 저장되고 `DELETE /api/drills/:drill_id/grading`으로 멈출 수 있다(409 `{cancelled:true}`, 저장 안 함). 같은 drill_id 재전송은 저장된 것을 `duplicate:true`로 돌려준다 |
 | GET / PUT / DELETE `/api/articles/:id/pass` | PUT `{done: string[]}` | GET → `{done, updated_at}|null`. **다시 쓰기 진행 상태는 서버가 진실**. **done에는 채점이 도착한 문장만**(제출할 때와 채점이 도착할 때 PUT, 대기·실패·멈춘 문장은 뺀다 — 웹 0ef4de1, 2026-11-25), 완료·중단 시 DELETE — **마지막 문장은 PUT 없이 DELETE만 보낸다**(2026-11-23: 웹에서 PUT·DELETE가 같이 나가 PUT이 늦게 도착, 150/150 진행 상태가 남아 마지막 장이 새 총평을 건너뛰었다). **서버 PUT은 done이 그 기사의 모든 문장을 덮으면 저장하지 않고 행을 지운다** → `{ok, finished:true}`. UserDefaults는 캐시(오프라인 큐로 지연 전송 가능; 큐에 마지막 PUT이 남아 있으면 DELETE 앞에서 빼거나 순서를 지킨다). 서버가 null이면 기기 저장(RedoProgress)도 지운다, 이관하지 않는다 (2026-11-15) |
 | GET / PUT / DELETE `/api/session-start` | PUT `{started_at}` | GET → `{started_at, last_at, gap_min, now}|null`(2026-12-04 필드 추가: `last_at` = 그 시작 이후 마지막 채점 시각(ms\|null), `gap_min` = 쉬는 시간 설정(분), `now` = 서버 시각(ms). 이미 기록된 세션의 `started_at` 이하면 서버가 지우고 null, 2026-11-17). PUT → `{started_at}` (앱은 이 형식으로 읽는다. 400만 "거절"로 보고 로컬 시작점을 지운다, 2026-11-15). **공부 세션 시작점도 서버에 하나**. 서버가 null이면 기기 캐시도 지운다(캐시를 서버로 이관하지 않는다, 2026-11-13). PUT은 이미 기록된 세션의 `started_at` 이하 값을 400으로 거절 |
-| GET / PUT `/api/settings` | PUT `{session_gap_min}` | `{session_gap_min}` — 쉬는 시간(분). 5~600 정수가 아니면 400, 없으면 기본 30 (2026-12-04) |
+| GET / PUT `/api/settings` | PUT `{session_gap_min}` | `{session_gap_min, rewrite_gap_days}` — 쉬는 시간(분). 5~600 정수가 아니면 400, 없으면 기본 30 (2026-12-04). **2026-12-23**: 응답에 `rewrite_gap_days`(다시 쓰기 간격, 일. 1~30 정수, 기본 3)가 더해졌고 PUT은 보낸 필드만 바꾼다 — `{session_gap_min}`만 보내는 지금 앱은 그대로 동작한다 |
+| PUT `/api/reviews/:id/carry` | `{pinned}` | `{ok}` 그 총평의 "들고 갈 한 줄"을 다음 공책 첫 장에 붙일지(들고 갈 한 줄이 없는 총평이면 404) (2026-12-23) |
+| GET `/api/rewrites?kind=` | — | `{gap_days, kind, kinds: [{kind, label, total, due, todo, going, done}], items: RewriteItem[], next_at}` 다시 쓰기 목록. kinds는 일곱 갈래 전부, items는 고른 갈래의 것만(오늘 한 것 + 차례가 된 것, 최대 40) (2026-12-23) |
+| POST `/api/rewrites` | `{sentence_id, kind, translation, fresh_id?}` | `{id, caught, counted, note, item}` 그 갈래 하나만 채점(호출 1). `fresh_id`가 있으면 새 문장에 대한 답 |
+| POST `/api/rewrites/fresh` | `{sentence_id, kind}` | `{id, text}` 같은 함정이 든 새 문장(호출 1, 안 푼 것이 있으면 그것). 내 문장에서 두 번 잡은 뒤가 아니면 400 |
 | POST `/api/logs` | `{device, app_version, entries:[{level, tag, message, context?, at}]}` 최대 500개 | `{ok, saved}` |
 | GET `/api/logs?days=7&level=&limit=500` | — | 로그 목록 최신순 |
 | DELETE `/api/logs?before=<ms>` | — | `{ok, deleted}` |
@@ -162,6 +166,12 @@ QuizItem   { key, kind: "issue"|"phrase"|"highlight", sentence_id, article_id, a
 - **세션 시작점은 클라이언트가 보관**(웹은 localStorage). 앱은 UserDefaults. 시작 전에는 입력 불가. "오늘 여기까지"는 `POST /api/sessions {started_at}`. 기기 간 시작점은 공유되지 않는다(필요해지면 서버로 옮긴다).
 - 참고 번역 기본 펼침. 등급 도장·빨간 밑줄(issue.mine을 번역에서 찾아 표시)·포스트잇 저장 토글은 웹과 같은 의미.
 - 폴백 금지: 채점 실패 시 같은 요청 재시도만.
+- **약점: 이어지는 총평 + 다시 쓰기**(goni 2026-12-23 "추천대로 해줘", 웹 da412a2, **앱 미반영** — 넣을지는 goni가 정한다. 계약은 덧붙이기뿐이라 지금 앱은 그대로 동작한다. 단일 출처는 웹 리포 `docs/design.md` 16장):
+  - 갈래(`kind`) 여덟 값: `skeleton` 문장 뼈대 · `modifier` 수식 범위 · `logic` 연결·논리 · `idiom` 관용구·구동사 · `term` 전문 용어 · `lookalike` 닮은 단어·다의어 · `small` 작은 말 · `other` 기타(다시 쓰기에는 안 들어간다). 새 채점의 `issues[].kind`에 붙는다. 옛 채점에는 없다.
+  - 총평(`Review`)에 더해진 것(옛 총평에는 없다): `patterns[].kind`, `patterns[].before`(지난 공책에서 어땠는지 한 줄. 빈 문자열이면 처음 보인 것), `carried: {line, kind, from_title, from_at, result: "caught"|"partly"|"missed"|"none", note} | null`(직전 공책이 남긴 한 줄과 이번 결과), `carry: {line, kind, pinned} | null`(다음 공책에 들고 갈 한 줄).
+  - `GET /api/articles/:id` 응답에 `carried: {line, kind, from_title, from_at} | null` — 지금 들고 있는 한 줄(다른 공책의 가장 최근 총평이 남긴 것, 붙여 두기를 껐으면 null).
+  - 웹 화면: 마지막 장 총평이 "들고 온 한 줄"(포스트잇 + 도장 잡았다 / 반쯤 / 또 걸렸다 / 나올 일이 없었다) → "또 나온 것"(`before`가 있는 것, "지난 공책" 줄) → "처음 보인 것" → "다음 공책에 들고 갈 한 줄"("다음 공책 첫 장에 붙여 두기" 체크) 순. 아직 총평이 없는 공책의 첫 장 맨 위에 "들고 온 한 줄" 포스트잇. 메뉴 "약점"(`/weak`)이 다시 쓰기: 틀렸던 내 문장을 한 갈래씩, 한 번 잡음 → 간격(`rewrite_gap_days`, 한국 시간 날짜) 뒤 한 번 더 → 같은 함정의 새 문장에서도 잡으면 졸업.
+  - `RewriteItem { sentence_id, article_id, article_title, kind, text, missed_at, then: {attempt_id, translation, reference, issues}, stage: 0|1|2|3, due_at, tries: [{id, translation, caught, counted, note, answered_at, fresh_text?, fresh_reference?}], fresh: {id, text}|null }`.
 
 ## 3. 앱 구조 (구현 메모, 2026-11-06)
 
