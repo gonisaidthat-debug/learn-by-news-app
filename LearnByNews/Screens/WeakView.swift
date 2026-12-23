@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 약점 · 다시 쓰기 (설계 16장, goni 2026-12-23 "추천대로 해줘", 웹 Weak.tsx). 응용 탭 안의 "약점" 보기(탭 바가 5개라 새 탭을 두지 않는다).
+/// 약점 · 다시 쓰기 (설계 16장, goni 2026-12-23 "추천대로 해줘", 웹 Weak.tsx). 탭 바의 "약점" 탭(goni 2026-12-23 D안 "D로 해줘": 웹처럼 1층에. 표현장·시험지를 "표현" 탭 하나로 묶어 자리를 냈다).
 /// 틀렸던 내 문장이 갈래별로 다시 온다. 한 번에 한 갈래, 그 갈래만 채점한다. 졸업 = 간격을 두고 두 번 잡고, 같은 함정이 든 새 문장에서도 잡는 것.
 /// 점수·연속 기록은 없다. 온라인에서만(채점·새 문장이 Claude 호출, 목록도 서버 상태).
 @MainActor
@@ -45,6 +45,36 @@ final class WeakModel: ObservableObject {
     /// 지금 보이는 문장들과 그중 오늘 한 것 (머리줄 "오늘 n / m")
     var shownItems: [RewriteItem] { Array((list?.items ?? []).prefix(shown)) }
     var doneToday: Int { shownItems.filter { triedToday($0) }.count }
+}
+
+/// 약점 탭 화면: 머리("약점" + 한 줄 설명 + 오늘 n / m) + 공책 종이. 총평의 "이 갈래 다시 쓰기 →"가 갈래를 들고 오면(`Router.weakRequest`) 그 갈래로 다시 받는다
+struct WeakView: View {
+    @StateObject private var m = WeakModel()
+    @EnvironmentObject private var router: Router
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    NotebookHead(tab: m.shownItems.isEmpty ? "다시 쓰기" : "오늘 \(m.doneToday) / \(m.shownItems.count)") {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("약점")
+                            Text("틀렸던 내 문장을 갈래별로 다시 쓴다").font(Theme.hand(17)).foregroundStyle(Theme.pencil)
+                        }
+                    }
+                    Paper { WeakSection(m: m) }
+                }
+                .padding(EdgeInsets(top: 14, leading: 10, bottom: 40, trailing: 10))
+                .readableWidth()
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.desk.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: router.weakRequest) { _, _ in Task { await m.load(kind: router.weakKind) } }
+            .task { await m.load(kind: router.weakKind) }
+            .refreshable { await m.load(kind: m.list?.kind ?? router.weakKind) }
+        }
+    }
 }
 
 /// 공책 종이 안 내용: 갈래 고르기 → 카드들 → "다음 n문장 →" → 갈래 집계

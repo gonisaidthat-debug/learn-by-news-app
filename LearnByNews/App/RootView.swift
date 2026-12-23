@@ -116,19 +116,23 @@ enum Route: Hashable {
 /// 탭·화면 이동. 시험지·기록에서 "공책에서 보기"처럼 탭을 건너 이동할 때 쓴다
 @MainActor
 final class Router: ObservableObject {
-    enum Tab: Hashable { case shelf, phrases, quiz, drills, log }
+    /// 탭 다섯: 기사 · 표현(표현장 | 시험지) · 약점 · 응용 · 기록 (goni 2026-12-23 D안 "D로 해줘" — 약점을 웹처럼 1층에 두려고 표현장·시험지를 한 탭으로 묶었다)
+    enum Tab: Hashable { case shelf, phrases, weak, drills, log }
     /// 설정은 탭이 아니라 기사 탭 오른쪽 위 톱니 → 시트 (탭이 6개면 iPhone에서 "More"로 밀린다)
     @Published var showSettings = false
+    /// 표현 탭이 시험지를 보이는지(기기에 기억). 시험지로 가려면 `openQuiz()`
+    @Published var phrasesQuiz = UserDefaults.standard.bool(forKey: "lbn_phrases_quiz") { didSet { UserDefaults.standard.set(phrasesQuiz, forKey: "lbn_phrases_quiz") } }
     @Published var tab: Tab = .shelf
     @Published var shelfPath: [Route] = []
     /// ⌘N: 공책 목록의 붙여넣기 칸으로 포커스
     @Published var newNotebookRequest = 0
-    /// 약점 다시 쓰기(설계 16장)는 탭이 아니라 응용 탭 안의 "약점" 보기. 총평의 "이 갈래 다시 쓰기 →"가 갈래를 들고 여기로 온다
+    /// 약점 탭(설계 16장 다시 쓰기). 총평의 "이 갈래 다시 쓰기 →"가 갈래를 들고 여기로 온다
     @Published var weakKind: WeakKind?
     @Published var weakRequest = 0
 
     func newNotebook() { tab = .shelf; shelfPath = []; newNotebookRequest += 1 }
-    func openWeak(_ kind: WeakKind?) { weakKind = kind; UserDefaults.standard.set(true, forKey: "lbn_drills_weak"); tab = .drills; weakRequest += 1 }
+    func openWeak(_ kind: WeakKind?) { weakKind = kind; tab = .weak; weakRequest += 1 }
+    func openQuiz() { phrasesQuiz = true; tab = .phrases }
 
     init() {
         #if DEBUG
@@ -141,10 +145,10 @@ final class Router: ObservableObject {
             case "done": shelfPath = [.done(id: p[1])]
             case "browse": shelfPath = [.notebook(id: p[1], browse: true, round: p.count > 2 ? Int(p[2]) : nil)]
             case "restart": shelfPath = [.notebook(id: p[1], restartAfter: Int(p.count > 2 ? p[2] : "0") ?? 0)]
-            case "phrases": tab = .phrases
-            case "quiz": tab = .quiz
-            case "drills": tab = .drills; UserDefaults.standard.set(false, forKey: "lbn_drills_weak")
-            case "weak": tab = .drills; UserDefaults.standard.set(true, forKey: "lbn_drills_weak"); weakKind = p.count > 1 ? WeakKind(rawValue: p[1]) : nil   // 응용 탭의 "약점" 보기(다시 쓰기)
+            case "phrases": tab = .phrases; phrasesQuiz = false
+            case "quiz": tab = .phrases; phrasesQuiz = true
+            case "drills": tab = .drills
+            case "weak": tab = .weak; weakKind = p.count > 1 ? WeakKind(rawValue: p[1]) : nil
             case "log":   // 날짜 보기로. LBN_LOGMODE=article 이면 기사 보기로
                 tab = .log; UserDefaults.standard.set(false, forKey: "lbn_log_structures")
                 UserDefaults.standard.set(ProcessInfo.processInfo.environment["LBN_LOGMODE"] == "article", forKey: "lbn_log_mode")
@@ -215,8 +219,8 @@ struct MainTabs: View {
     var body: some View {
         TabView(selection: $router.tab) {
             ShelfView().studyDot().tabItem { Label("기사", systemImage: "book.closed") }.tag(Router.Tab.shelf)
-            PhrasesView().studyDot().tabItem { Label("표현장", systemImage: "note.text") }.tag(Router.Tab.phrases)
-            QuizView().studyDot().tabItem { Label("시험지", systemImage: "questionmark.square") }.tag(Router.Tab.quiz)
+            PhrasesTab().studyDot().tabItem { Label("표현", systemImage: "note.text") }.tag(Router.Tab.phrases)
+            WeakView().studyDot().tabItem { Label("약점", systemImage: "arrow.uturn.backward") }.tag(Router.Tab.weak)
             DrillsView().studyDot().tabItem { Label("응용", systemImage: "pencil.and.outline") }.tag(Router.Tab.drills)
             ActivityLogView().studyDot().tabItem { Label("기록", systemImage: "calendar") }.tag(Router.Tab.log)
         }
@@ -225,6 +229,26 @@ struct MainTabs: View {
         .tabBarAlwaysVisible()   // goni 2026-11-20 "플로팅 메뉴가 상시 떠 있으면": iOS 26 탭 바가 스크롤로 작아지지 않게 못 박는다 (StudyDot·네비 바는 원래 고정)
         .sheet(isPresented: $router.showSettings) { SettingsView().keyboardDismissBar() }
         .task { await SessionModel.shared.loadStart() }   // 공부 상태(StudyDot)는 모든 탭에 보이므로 서버 시작점을 여기서 한 번 맞춘다 (기사 탭 load에만 맡기면 다른 탭으로 열었을 때 옛 캐시가 보인다)
+    }
+}
+
+/// 표현 탭 = 표현장 | 시험지 (goni 2026-12-23 D안: 약점을 1층 탭으로 두려고 둘을 한 탭에). 맨 위 전환, 고른 쪽은 기기에 기억
+struct PhrasesTab: View {
+    @EnvironmentObject var router: Router
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Tiny(title: "표현장", color: router.phrasesQuiz ? Theme.pencil : Theme.ink, size: 22) { router.phrasesQuiz = false }
+                    .overlay(alignment: .bottom) { if !router.phrasesQuiz { Rectangle().fill(Theme.red).frame(height: 2) } }
+                Tiny(title: "시험지", color: router.phrasesQuiz ? Theme.ink : Theme.pencil, size: 22) { router.phrasesQuiz = true }
+                    .overlay(alignment: .bottom) { if router.phrasesQuiz { Rectangle().fill(Theme.red).frame(height: 2) } }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 24).padding(.top, 8)
+            .readableWidth()
+            if router.phrasesQuiz { QuizView() } else { PhrasesView() }
+        }
+        .background(Theme.desk.ignoresSafeArea())
     }
 }
 
