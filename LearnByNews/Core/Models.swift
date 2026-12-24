@@ -119,9 +119,9 @@ struct Phrase: Codable, Identifiable, Hashable {
     var seq: Int?               // 붙인 순서 번호(1부터, 2026-11-18). 범위 재생·시험에 쓴다. 지워도 뒤 번호는 안 당겨진다
     var weight: Int?            // 중요도 별 0~3 (2026-11-19): 응용 출제에서 별 하나당 이틀 먼저, 시험은 같은 묶음 안에서 별 많은 것부터
     var note: String?           // 표현 내 메모 (2026-11-19 "breakout 도약이라고 해석됨")
-    var explain: PhraseExplain? // 느낌 + 용법·예문 (goni 2026-12-24 표현장 카드. 서버 계약 제안 중 — 없으면 카드에 칸이 없다)
-    var memoLevel: Int?         // 암기 단계 제안: 0 아직 · 1 외움 · 2 이상 습득 완료 뒤 고도화 (서버 계약 제안 중)
-    var memoAt: Int64?
+    var explain: PhraseExplain? // 느낌 + 용법·예문 (goni 2026-12-24 표현장 카드). null이면 카드를 처음 볼 때 서버가 쓴다
+    var memoLevel: Int?         // 암기 끝 시험을 통과한 횟수(용법이 이만큼 더 열린다)
+    var memoAt: Int64?          // 마지막으로 통과한 때
     var stars: Int { max(0, min(3, weight ?? 0)) }
     var isMastered: Bool { masteredAt != nil }
     /// 카드에 보여 줄 용법 수: 대표 하나부터, 단계가 오를 때마다 둘씩 더(설명을 한 번에 다 받아도 여기서 자른다)
@@ -132,18 +132,16 @@ struct Phrase: Codable, Identifiable, Hashable {
     }
 }
 
-/// 표현 설명 (goni 2026-12-24 "그 표현의 느낌을 잘 살리게 설명… 용법과 간단한 예문… 대표적인 것부터"): 계약 제안 중이라 필드가 빠져도 디코딩이 실패하지 않게 전부 느슨하게 읽는다
+/// 표현 설명 (goni 2026-12-24 "그 표현의 느낌을 잘 살리게 설명… 용법과 간단한 예문… 대표적인 것부터"). 필드가 빠져도 표현 목록 전체가 안 깨지게 느슨하게 읽는다
 struct PhraseExplain: Codable, Hashable {
     var nuance: String          // 한국어 뜻이 같아 보이는 다른 표현과 무엇이 다른지 한 문단
     var usages: [PhraseUsage]   // 대표적인 것부터
-    var level: Int?             // 서버가 "열린 개수"를 주면 그 수(없으면 Phrase.visibleUsages)
     var createdAt: Int64?
-    init(nuance: String, usages: [PhraseUsage], level: Int? = nil, createdAt: Int64? = nil) { self.nuance = nuance; self.usages = usages; self.level = level; self.createdAt = createdAt }
+    init(nuance: String, usages: [PhraseUsage], createdAt: Int64? = nil) { self.nuance = nuance; self.usages = usages; self.createdAt = createdAt }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         nuance = (try? c.decodeIfPresent(String.self, forKey: .nuance)) ?? ""
         usages = (try? c.decodeIfPresent([PhraseUsage].self, forKey: .usages)) ?? []
-        level = try? c.decodeIfPresent(Int.self, forKey: .level)
         createdAt = try? c.decodeIfPresent(Int64.self, forKey: .createdAt)
     }
 }
@@ -160,6 +158,34 @@ struct PhraseUsage: Codable, Hashable {
         example = (try? c.decodeIfPresent(String.self, forKey: .example)) ?? ""
         exampleKo = (try? c.decodeIfPresent(String.self, forKey: .exampleKo)) ?? ""
     }
+}
+
+/// 암기장 (goni 2026-12-24 "표현 암기 시작같이 시작과 끝을 마킹해서"): 시작 ▶ ~ 끝 사이에 본 표현(본 순서)과 끝 시험 결과
+struct Memo: Codable, Identifiable, Hashable {
+    var id: String
+    var startedAt: Int64
+    var endedAt: Int64?
+    var items: [MemoItem]
+    var resumed: Bool?          // POST start가 이미 열린 것을 돌려줬으면 true
+}
+struct MemoItem: Codable, Hashable {
+    var phraseId: String
+    var seenAt: Int64
+    var recall: Bool?           // ① 표현 쓰기 (nil = 아직)
+    var advanced: Bool?         // ② 내 문장 쓰기 (nil = 아직)
+    var passed: Bool
+    var drillId: String?
+    var testedAt: Int64?
+}
+/// 끝 시험 결과 하나를 적은 뒤의 서버 판정
+struct MemoVerdict: Codable, Hashable {
+    var phraseId: String
+    var recall: Bool
+    var advanced: Bool?
+    var passed: Bool
+    var masteredAt: Int64?
+    var revoked: Bool           // 있던 습득 완료 도장이 떨어졌다
+    var memoLevel: Int
 }
 
 struct ReviewPattern: Codable, Hashable {

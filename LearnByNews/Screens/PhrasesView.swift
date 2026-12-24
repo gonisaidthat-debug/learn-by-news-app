@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// 표현장 (웹 Phrases.tsx). 기본은 카드 한 장씩 넘기기(goni 2026-12-24 "카드 한 개씩 보이고 넘기는 형태… 글씨가 작아서"), "벽"으로 바꾸면 전처럼 포스트잇 격자.
-/// 습득 완료를 원클릭으로 찍는 단추는 없다(goni 2026-12-24 "표현장에서 외워야 습득 완료가 가능"). 찍힌 것을 떼는 "다시 보기 ↻"만 남는다. 암기 시작·봤다·시험은 서버 계약이 정해진 뒤(설계 1장).
+/// 습득 완료를 원클릭으로 찍는 단추는 없다(goni 2026-12-24 "표현장에서 외워야 습득 완료가 가능"). 찍힌 것을 떼는 "다시 보기 ↻"만 남는다.
+/// 표현 암기: 카드 위 "표현 암기 시작 ▶" → 카드를 넘기면 봤다 ✓ → "끝내고 시험 →"(MemoTestView). 열린 암기장은 서버에 있어 기기 사이에 이어진다. 느낌·용법은 카드를 처음 볼 때 서버가 쓴다.
 struct PhrasesView: View {
     /// 공책에서 "표현장 ↗"로 열 때: 이 표현으로 가서 2.4초 빨간 테두리로 비춘다(습득 완료로 숨겨져 있으면 보기 켬)
     var focusPhraseId: String? = nil
@@ -23,6 +24,16 @@ struct PhrasesView: View {
     @State private var starredOnly = false  // "★ n": 별 붙은 것만
     @State private var notingId: String?    // 메모 입력 중인 표현
     @State private var noteText = ""
+    // 표현 암기 (goni 2026-12-24)
+    @State private var memo: Memo?                      // 열린 암기장
+    @State private var memoLoaded = false               // 서버에서 읽기 전엔 "시작" 단추를 안 보인다
+    @State private var memoBusy = false
+    @State private var seenTask: Task<Void, Never>?     // 봤다 보내기는 한 줄로(본 순서가 그대로 남게)
+    @State private var showMemoTest = false
+    @State private var fresh = false                    // 목록이 서버 것인가(캐시엔 explain이 없어 그걸로 설명을 부르면 안 된다)
+    @State private var explains: [String: PhraseExplain] = [:]
+    @State private var explaining: Set<String> = []
+    @State private var explainErrs: [String: String] = [:]
 
     private var isCard: Bool { layout != "wall" }
     private var mastered: [Phrase] { list.filter(\.isMastered) }
@@ -45,6 +56,8 @@ struct PhrasesView: View {
                 Button("취소", role: .cancel) { notingId = nil }
             } message: { Text("비우고 저장하면 지운다") }
             .navigationDestination(isPresented: $showTape) { TapeView() }
+            .navigationDestination(isPresented: $showMemoTest) { MemoTestView() }
+            .onChange(of: showMemoTest) { _, on in if !on { Task { await load(); await loadMemo() } } }   // 시험에서 돌아오면 도장·암기장을 다시 읽는다
             .task {
                 #if DEBUG
                 if ProcessInfo.processInfo.environment["LBN_SHOWMASTERED"] == "1" { showMastered = true }   // 화면 확인용
@@ -54,11 +67,20 @@ struct PhrasesView: View {
                 if let l = ProcessInfo.processInfo.environment["LBN_PHRASELAYOUT"] { layout = l }          // 화면 확인용: card | wall
                 #endif
                 await load()
+                let first = !memoLoaded
+                await loadMemo()
+                // 이어 보기: 열린 암기장이 있으면 아직 안 본 첫 카드부터
+                if first, focusPhraseId == nil, let m = memo, !m.items.isEmpty, let i = shown.firstIndex(where: { !isSeen($0.id) }) { cardIndex = i }
                 #if DEBUG
+                if ProcessInfo.processInfo.environment["LBN_MEMO"] == "1", first {      // 화면 확인용: 암기를 시작하고 두 장 넘긴다
+                    await startMemo(); move(to: 1); move(to: 2)
+                    if ProcessInfo.processInfo.environment["LBN_MEMOBACK"] == "1" { move(to: 0) }
+                }
+                if ProcessInfo.processInfo.environment["LBN_MEMOTEST"] == "1" { showMemoTest = true }      // 화면 확인용: 암기 끝 시험으로 바로
                 if let id = ProcessInfo.processInfo.environment["LBN_CARDAT"], let i = shown.firstIndex(where: { $0.id == id }) { cardIndex = i }   // 화면 확인용: 그 표현 카드부터
                 #endif
             }
-            .refreshable { await load() }
+            .refreshable { await load(); await loadMemo() }
             .onChange(of: q) { _, _ in
                 searchTask?.cancel()
                 searchTask = Task { try? await Task.sleep(for: .milliseconds(150)); if !Task.isCancelled { cardIndex = 0; await load() } }
@@ -122,9 +144,12 @@ struct PhrasesView: View {
                 Spacer()
             } else {
                 let i = min(cardIndex, xs.count - 1)
-                CardPager(count: xs.count, index: $cardIndex) { j in
-                    let p = xs[j]
-                    PhraseCard(p: p, index: j, highlight: highlightId == p.id,
+                memoBar(xs, i)
+                CardPager(count: xs.count, index: Binding(get: { cardIndex }, set: { move(to: $0) })) { j in
+                    let p = withExplain(xs[j])
+                    PhraseCard(p: p, index: j, highlight: highlightId == p.id, seen: isSeen(p.id),
+                               explaining: explaining.contains(p.id), explainErr: explainErrs[p.id],
+                               onExplain: { explain(p) },
                                onStars: { w in Task { await weight(p, w) } },
                                onNote: { noteText = p.note ?? ""; notingId = p.id },
                                onRemove: { Task { await remove(p) } },
@@ -133,12 +158,17 @@ struct PhrasesView: View {
                                onTape: { TapePlayer.shared.startFrom(p); showTape = true })
                         .padding(EdgeInsets(top: 12, leading: 6, bottom: 6, trailing: 6))   // 핀·기울기·그림자가 넘기는 틀에 잘리지 않게 안쪽에 여백
                 }
+                // 카드에 잠깐 머물면 설명을 부른다(휙휙 넘기는 카드마다 Claude를 부르지 않게)
+                .task(id: "\(xs[i].id) \(fresh)") {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !Task.isCancelled, explainErrs[xs[i].id] == nil { explain(xs[i]) }
+                }
                 // 아래 줄: n / N · ‹ › · 순서. 오른쪽 아래는 "○ 공부 시작" 점이 있어 왼쪽에 모은다
                 HStack(spacing: 18) {
                     Text("\(i + 1) / \(xs.count)").font(Theme.hand(20)).foregroundStyle(Theme.ink)
-                    Tiny(title: "‹", color: i > 0 ? Theme.ink : Theme.placeholder, size: 30) { if i > 0 { withAnimation(.spring(duration: 0.32, bounce: 0.1)) { cardIndex = i - 1 } } }.disabled(i == 0)
+                    Tiny(title: "‹", color: i > 0 ? Theme.ink : Theme.placeholder, size: 30) { if i > 0 { withAnimation(.spring(duration: 0.32, bounce: 0.1)) { move(to: i - 1) } } }.disabled(i == 0)
                         .keyboardShortcut(.leftArrow, modifiers: [])
-                    Tiny(title: "›", color: i < xs.count - 1 ? Theme.ink : Theme.placeholder, size: 30) { if i < xs.count - 1 { withAnimation(.spring(duration: 0.32, bounce: 0.1)) { cardIndex = i + 1 } } }.disabled(i >= xs.count - 1)
+                    Tiny(title: "›", color: i < xs.count - 1 ? Theme.ink : Theme.placeholder, size: 30) { if i < xs.count - 1 { withAnimation(.spring(duration: 0.32, bounce: 0.1)) { move(to: i + 1) } } }.disabled(i >= xs.count - 1)
                         .keyboardShortcut(.rightArrow, modifiers: [])
                     Text("최근 순").font(Theme.hand(17)).foregroundStyle(Theme.pencil)
                     Spacer(minLength: 0)
@@ -149,6 +179,82 @@ struct PhrasesView: View {
         .padding(EdgeInsets(top: 14, leading: 10, bottom: 14, trailing: 10))
         .readableWidth()
         .onChange(of: shown.count) { _, n in if cardIndex >= n { cardIndex = max(0, n - 1) } }
+    }
+
+    // MARK: 표현 암기
+
+    private func isSeen(_ id: String) -> Bool { memo?.items.contains { $0.phraseId == id } == true }
+    private func withExplain(_ p: Phrase) -> Phrase { var p = p; if p.explain == nil { p.explain = explains[p.id] }; return p }
+
+    /// 카드 위 한 줄: 시작 전 "표현 암기 시작 ▶" / 암기 중 "본 것 n" + "끝내고 시험 →"
+    @ViewBuilder private func memoBar(_ xs: [Phrase], _ i: Int) -> some View {
+        if memoLoaded {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                if let m = memo {
+                    Text("암기 중 · 본 것 \(m.items.count)").font(Theme.hand(22)).foregroundStyle(Theme.ink)
+                    if m.items.isEmpty, xs.count > 1 { Tiny(title: "그만두기", size: 20) { Task { await endMemo() } } }
+                    else { Tiny(title: "끝내고 시험 →\u{FE0E}", color: Theme.red, size: 22) { Task { await goTest(xs, i) } } }
+                } else {
+                    Tiny(title: "표현 암기 시작 ▶\u{FE0E}", color: Theme.red, size: 22) { Task { await startMemo() } }
+                }
+                Spacer(minLength: 0)
+            }
+            .disabled(memoBusy).opacity(memoBusy ? 0.5 : 1)
+            .padding(.horizontal, 10)
+        }
+    }
+    /// 카드 넘기기(밀기·‹ ›·방향키). 암기 중이면 떠난 카드가 "봤다"(goni "넘기면 봤다"). 검색·필터로 자리가 바뀌는 것은 넘긴 게 아니다
+    private func move(to n: Int) {
+        let xs = shown
+        let i = min(cardIndex, xs.count - 1)   // 목록이 줄어 자리가 넘쳤으면 화면엔 맨 끝 카드가 있다
+        if n != i, i >= 0 { markSeen(xs[i]) }
+        cardIndex = n
+    }
+    private func markSeen(_ p: Phrase) {
+        guard let m = memo, !isSeen(p.id), !SyncManager.isTemp(p.id) else { return }
+        memo?.items.append(MemoItem(phraseId: p.id, seenAt: Date().ms, passed: false))
+        let before = seenTask
+        seenTask = Task {
+            await before?.value
+            do { try await API.shared.memoSeen(m.id, phraseId: p.id) }
+            catch {
+                memo?.items.removeAll { $0.phraseId == p.id }
+                err = "\"\(p.phrase)\" 봤다 표시를 못 적었다: \(error.localizedDescription)"
+                if (error as? APIError)?.isNetwork != true { await loadMemo() }   // 다른 기기에서 끝낸 암기장 등
+            }
+        }
+    }
+    private func loadMemo() async {
+        do { memo = try await API.shared.currentMemo(); memoLoaded = true }
+        catch let e as APIError where e.isNetwork { memoLoaded = false }   // 암기는 온라인 전용: 연결이 없으면 줄을 감춘다
+        catch { err = error.localizedDescription }
+    }
+    private func startMemo() async {
+        memoBusy = true; defer { memoBusy = false }
+        do { let m = try await API.shared.startMemo(); memo = m; err = nil; AppLog.shared.info("memo", "start", ["id": m.id, "resumed": "\(m.resumed == true)"]) }
+        catch { err = error.localizedDescription }
+    }
+    private func endMemo() async {
+        guard let m = memo else { return }
+        memoBusy = true; defer { memoBusy = false }
+        do { _ = try await API.shared.finishMemo(m.id); memo = nil; err = nil } catch { err = error.localizedDescription }
+    }
+    /// 끝 시험으로. 맨 끝 카드는 더 넘길 수 없으니 지금 보고 있으면 본 것으로 친다. 보내던 "봤다"가 다 적힌 뒤에 연다
+    private func goTest(_ xs: [Phrase], _ i: Int) async {
+        memoBusy = true; defer { memoBusy = false }
+        if i == xs.count - 1 { markSeen(xs[i]) }
+        await seenTask?.value
+        if memo?.items.isEmpty == false { showMemoTest = true }
+    }
+    /// 느낌·용법 받기. 카드를 떠나도 요청은 끝까지 간다(서버가 저장하므로 다음에 바로 보인다)
+    private func explain(_ p: Phrase) {
+        guard fresh, p.explain == nil, explains[p.id] == nil, !explaining.contains(p.id), !SyncManager.isTemp(p.id), Connectivity.shared.isOnline else { return }
+        explaining.insert(p.id); explainErrs[p.id] = nil
+        Task {
+            do { explains[p.id] = try await API.shared.explainPhrase(p.id) }
+            catch { explainErrs[p.id] = error.localizedDescription }
+            explaining.remove(p.id)
+        }
     }
 
     // MARK: 포스트잇 벽
@@ -248,8 +354,8 @@ struct PhrasesView: View {
     // MARK: 동작
 
     private func load() async {
-        if let c = Cache.shared.phrases(q: q) { list = Self.byNumber(c) }
-        do { list = Self.byNumber(try await API.shared.phrases(q: q)); err = nil }
+        if list.isEmpty || !q.isEmpty, let c = Cache.shared.phrases(q: q) { list = Self.byNumber(c); fresh = false }
+        do { list = Self.byNumber(try await API.shared.phrases(q: q)); fresh = true; err = nil }
         catch let e as APIError where e.isNetwork { err = Cache.shared.isEmpty ? e.localizedDescription : nil }
         catch { err = error.localizedDescription }
     }
@@ -276,7 +382,7 @@ struct PhrasesView: View {
             AppLog.shared.info("phrases", "weight", ["id": p.id, "weight": "\(saved)"])
         } catch { err = error.localizedDescription }
     }
-    /// 습득 완료 도장 떼기("다시 보기 ↻"). 찍는 쪽은 이제 표현장 암기(서버 계약 뒤)로만 — 원클릭 없음(goni 2026-12-24)
+    /// 습득 완료 도장 떼기("다시 보기 ↻"). 찍는 쪽은 표현 암기 끝 시험으로만 — 원클릭 없음(goni 2026-12-24)
     private func unmaster(_ p: Phrase) async {
         do {
             let at = try await SyncManager.shared.setMastered(p.id, on: false)

@@ -1,14 +1,18 @@
 import SwiftUI
 
 /// 표현장 카드 한 장 (goni 2026-12-24 "카드 한 개씩 보이고 넘기는 형태… 글씨가 작아서 잘 안 보이고"): 포스트잇 하나가 화면을 다 쓴다.
-/// 위부터 #번호·★★★ / 🔊 ▶ ✎ × → 표현(42) → 뜻(30) → 내 메모 → [느낌 / 용법 n(틀 + 예문 영·한) — 서버가 `explain`을 주면] → 원문(표현 자리 노랗게) → 기사 제목 + "공책에서 보기 →" → 엮은 것 → 습득 기록 → (도장 + 다시 보기 ↻).
+/// 위부터 #번호·★★★ / 🔊 ▶ ✎ × → 표현(42) → 뜻(30) → 내 메모 → 느낌 / 용법 n(틀 + 예문 영·한, 처음 보는 카드면 "설명 쓰는 중") → 원문(표현 자리 노랗게) → 기사 제목 + "공책에서 보기 →" → 엮은 것 → 습득 기록 → (도장 + 다시 보기 ↻).
 /// 한 장에 다 담으려 줄이지 않는다: 글자를 크게 두고 아래로 스크롤해 읽고, 옆으로 넘겨 다음 표현(goni 2026-12-24 "문장 글자가 너무 작아져 좀 스크롤해서 내려도 되니 크게 해주고").
-/// 용법은 `Phrase.visibleUsages`개까지만 보이고 나머지는 "외운 뒤에 열린다"(대표적인 것부터, 숙달하면 더 — 몇 개를 보여 줄지는 클라이언트가 단계로 자른다).
+/// 용법은 `Phrase.visibleUsages`개까지만 보이고 나머지는 "암기 시험을 통과하면 열린다"(대표적인 것부터, 숙달하면 더 — 몇 개를 보여 줄지는 클라이언트가 단계로 자른다).
 /// 습득 완료를 찍는 단추는 없다(goni 2026-12-24 "원클릭으로 습득 완료 찍는 로직은 이제 없애줘. 표현장에서 외워야"). 찍힌 것을 떼는 "다시 보기 ↻"만 남긴다.
 struct PhraseCard: View {
     var p: Phrase
     var index: Int
     var highlight = false
+    var seen = false                 // 이번 암기장에서 봤다
+    var explaining = false           // 느낌·용법을 서버가 쓰는 중
+    var explainErr: String? = nil
+    var onExplain: () -> Void = {}   // 설명 다시 시도
     var onStars: (Int) -> Void
     var onNote: () -> Void
     var onRemove: () -> Void
@@ -29,7 +33,7 @@ struct PhraseCard: View {
                 HStack(alignment: .center, spacing: 6) {
                     if let n = p.seq { Text("#\(n)").font(Theme.hand(17)).foregroundStyle(Theme.pencil) }
                     StarRow(stars: p.stars, size: 16, onSet: onStars)
-                    if let lv = p.memoLevel, lv > 0, !done { Text("외움").font(Theme.hand(16)).foregroundStyle(Theme.grade(.A)) }   // 1단계(암기 시험 통과) — 서버가 memo_level을 주면
+                    if seen { Text("봤다 ✓\u{FE0E}").font(Theme.hand(17)).foregroundStyle(Theme.grade(.A)) }
                     Spacer(minLength: 0)
                     SpeakIcon(text: p.phrase, size: 17, padding: EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
                     Button(action: onTape) { Text("▶\u{FE0E}").font(.system(size: 15)).foregroundStyle(Theme.red).padding(4) }
@@ -45,6 +49,11 @@ struct PhraseCard: View {
                     Button(action: onNote) { Text("✎\u{FE0E} \(n)").font(Theme.hand(24)).foregroundStyle(Self.memo).multilineTextAlignment(.leading) }.buttonStyle(.plain)
                 }
                 if let ex = p.explain { explainBlock(ex) }
+                else if explaining { Text("느낌과 용법을 쓰는 중… ✎\u{FE0E}").font(Theme.hand(22)).foregroundStyle(Theme.pencil).padding(.top, 14) }
+                else if let e = explainErr {
+                    ErrorText(message: "느낌·용법을 못 받았다: \(e)").padding(.top, 14)
+                    Tiny(title: "다시 시도 ↻\u{FE0E}", color: Theme.red, size: 21, action: onExplain)
+                }
                 Spacer(minLength: 22)
                 if let t = p.sentenceText, !t.isEmpty {
                     Text(Self.marked(t, p.phrase)).font(Theme.print(21)).lineSpacing(4).foregroundStyle(Self.inkSoft).fixedSize(horizontal: false, vertical: true)
@@ -96,7 +105,7 @@ struct PhraseCard: View {
             if !u.exampleKo.isEmpty { Text(u.exampleKo).font(Theme.hand(25)).foregroundStyle(Theme.blueInk).fixedSize(horizontal: false, vertical: true).padding(.leading, 10) }
         }
         if ex.usages.count > shown.count {
-            Text("용법 \(ex.usages.count - shown.count)개 더 — 외운 뒤에 열린다").font(Theme.hand(20)).foregroundStyle(Theme.pencil).padding(.top, 6)
+            Text("용법 \(ex.usages.count - shown.count)개 더 — 암기 시험을 통과하면 열린다").font(Theme.hand(20)).foregroundStyle(Theme.pencil).padding(.top, 6)
         }
     }
 

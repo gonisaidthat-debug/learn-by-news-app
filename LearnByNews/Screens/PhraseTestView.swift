@@ -225,7 +225,7 @@ final class PhraseTestModel: ObservableObject {
             if let j = items.firstIndex(where: { $0.id == it.id }) { items[j].weight = saved }
         } catch { err = error.localizedDescription }
     }
-    // "습득 완료 ✓"(맞힌 김에 찍기)는 뺐다(goni 2026-12-24 "원클릭으로 습득 완료 찍는 로직은 이제 없애줘. 표현장에서 외워야"). 도장은 표현장 암기(서버 계약 뒤)로만
+    // "습득 완료 ✓"(맞힌 김에 찍기)는 뺐다(goni 2026-12-24 "원클릭으로 습득 완료 찍는 로직은 이제 없애줘. 표현장에서 외워야"). 도장은 표현 암기 끝 시험(MemoTestView)으로만
 }
 
 struct PhraseTestView: View {
@@ -388,16 +388,9 @@ struct PhraseTestView: View {
                         }
                     if m.grading { HStack(spacing: 14) { Text("선생님이 보는 중… ✎\u{FE0E}").pencil(); Tiny(title: "멈추기 ↩\u{FE0E}") { m.stop(); focused = true } } }
                 } else {
-                    if let d = m.drill, let fb = d.feedback {
+                    if let d = m.drill, d.feedback != nil {
                         // 고급: 써 보기 상자와 같은 결과
-                        Text(d.answer ?? m.answer).koLine()
-                        if fb.usedExpression { Text("✓\u{FE0E} \"\(it.phrase)\" 사용").handLine(size: 21, color: Theme.grade(.A)) }
-                        else { Text("✗\u{FE0E} \"\(it.phrase)\"를 쓰지 않았다").redpen(size: 21) }
-                        ForEach(Array(fb.issues.enumerated()), id: \.offset) { _, i in
-                            (Text(i.mine).strikethrough(true, color: Theme.red) + Text(" →\u{FE0E} \(i.better)") + Text(i.why.isEmpty ? "" : " (\(i.why))").font(Theme.hand(18)).foregroundColor(Color(hex: 0xC0565A))).redpen(size: 21)
-                        }
-                        if !fb.reference.isEmpty { (Text("참고 ").font(Theme.hand(17)) + Text(fb.referenceLine)).pencil(size: 21) }
-                        if !fb.note.isEmpty { Text(fb.note).pencil(size: 21) }
+                        FreeDrillResult(d: d, phrase: it.phrase)
                         Text(m.revealed == .right ? "○\u{FE0E} 맞았다 — 표현을 써서 A·B" : "✗\u{FE0E} 몰랐다 — 표현을 안 썼거나 C·D").handLine(size: 20, color: m.revealed == .right ? Theme.grade(.A) : Theme.red)
                     } else if m.drillQueued {
                         Text(m.answer).koLine()

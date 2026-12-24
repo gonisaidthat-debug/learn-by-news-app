@@ -212,6 +212,20 @@ final class API {
     /// 습득 완료 도장: 지우지 않고 mastered_at만 찍는다/뗀다. 찍힌 표현은 서버가 응용 무작위 출제·batch·시험지에서 뺀다
     func setMastered(_ id: String, on: Bool) async throws -> Mastered { try await send("PUT", "/api/phrases/\(id)/mastered", body: MasteredBody(on: on)) }
 
+    // MARK: 표현 암기 (설계 2장, 전부 온라인 전용)
+    /// 느낌·용법: 저장된 것이 있으면 바로, 처음이면 Claude가 쓰느라 몇 초
+    func explainPhrase(_ id: String) async throws -> PhraseExplain { try await send("POST", "/api/phrases/\(id)/explain") }
+    struct MemoBox: Decodable { var memo: Memo? }
+    /// 열려 있는 암기장(없으면 nil)
+    func currentMemo() async throws -> Memo? { let r: MemoBox = try await send("GET", "/api/phrases/memo"); return r.memo }
+    func startMemo() async throws -> Memo { try await send("POST", "/api/phrases/memo/start") }
+    struct MemoSeenBody: Encodable { var phraseId: String }
+    func memoSeen(_ id: String, phraseId: String) async throws { let _: OK = try await send("PUT", "/api/phrases/memo/\(id)/seen", body: MemoSeenBody(phraseId: phraseId)) }
+    struct MemoResultBody: Encodable { var phraseId: String; var recall: Bool; var drillId: String? }
+    /// 끝 시험 결과: 통과 여부는 서버가 drillId의 채점에서 읽는다. 다시 보내면 덮어쓴다
+    func memoResult(_ id: String, phraseId: String, recall: Bool, drillId: String? = nil) async throws -> MemoVerdict { try await send("PUT", "/api/phrases/memo/\(id)/result", body: MemoResultBody(phraseId: phraseId, recall: recall, drillId: drillId)) }
+    func finishMemo(_ id: String) async throws -> Memo { try await send("POST", "/api/phrases/memo/\(id)/finish") }
+
     // MARK: quiz
     func quiz() async throws -> [QuizItem] { try await send("GET", "/api/quiz") }
     struct QuizResultBody: Codable { var key: String; var sentenceId: String; var source: String; var correct: Bool }

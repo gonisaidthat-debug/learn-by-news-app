@@ -68,6 +68,9 @@ struct MockState {
     var passes: [String: [String]] = [:]
     var trash: [String: [String: Any]] = [:]
     var links: [[String: Any]] = []   // {id, from_highlight, to_kind, to_id, created_at}
+    var memo: [String: Any]?                       // 열린 암기장 (items 포함)
+    var memoPassed: [String: Int] = [:]
+    var madeExplains: [String: [String: Any]] = [:]
     var cancelledDrills: Set<String> = []   // 응용 채점 멈추기 묘비 (서버 cancelled_attempts)
     var structures: [String: [String: Any]] = [:]
     var drillStructures: [String: [String: Any]] = [:]   // 응용 참고 문장 분석 (2026-12-09)
@@ -129,6 +132,13 @@ struct MockState {
                     "carried": ["line": "굳은 표현은 낱말대로 옮기기 전에 한 덩어리로 뜻을 찾는다", "kind": "idiom", "from_title": "Fed holds rates steady as inflation cools", "from_at": now - 3 * 86_400_000,
                                 "result": "partly", "note": "1번 add ~ km of는 잡았지만 2번 ease congestion은 또 낱말대로 옮겼다."],
                     "carry": ["line": "동사구가 보이면 낱말 뜻을 더하지 말고 묶어서 사전을 본다", "kind": "idiom", "pinned": true]]]
+        // LBN_MEMOSTAGE=open: p1·p2를 본 암기장이 열려 있다. sentence: p1은 표현 쓰기를 맞혀 내 문장만 남음. done: p1 통과, p2 떨어짐
+        if let st = ProcessInfo.processInfo.environment["LBN_MEMOSTAGE"] {
+            func item(_ id: String, _ recall: Any, _ adv: Any, _ passed: Bool) -> [String: Any] { ["phrase_id": id, "seen_at": now - 60_000, "recall": recall, "advanced": adv, "passed": passed, "drill_id": NSNull(), "tested_at": NSNull()] }
+            let n = NSNull()
+            let items = st == "done" ? [item("p1", true, true, true), item("p2", false, n, false)] : st == "sentence" ? [item("p1", true, n, false), item("p2", false, n, false)] : [item("p1", n, n, false), item("p2", n, n, false)]
+            memo = ["id": "mm1", "started_at": now - 120_000, "ended_at": n, "items": items]
+        }
         // LBN_WEAKSTAGE=1: s3·관용구를 어제 한 번 잡음(간격 전). =2: 닷새 전·어제 두 번 잡아 새 문장 차례
         if let st = ProcessInfo.processInfo.environment["LBN_WEAKSTAGE"].flatMap(Int.init) {
             let note = "'weighed on'을 '부담을 주었다'로 잡았다. 이 갈래만 봤다."
@@ -198,7 +208,7 @@ struct MockState {
         }
         return o
     }
-    /// 표현 설명 시드 (goni 2026-12-24 표현장 카드, 계약 제안 중): p1은 느낌 + 용법 셋(단계 0이면 대표 하나만 보인다), p2는 용법 하나
+    /// 표현 설명 시드 (goni 2026-12-24 표현장 카드): p1은 느낌 + 용법 셋(단계 0이면 대표 하나만 보인다), p2는 용법 하나
     static let explains: [String: [String: Any]] = [
         "p1": ["nuance": "'유지하다(keep)'보다 흔들릴 수 있는 걸 붙들고 버틴다는 그림. 금리·가격처럼 움직이려는 수치를 바꾸지 않고 두는 데 쓰고, 중앙은행 기사에서 거의 굳은 말이다.",
                "usages": [["pattern": "hold rates steady", "note": "대표", "example": "The central bank held rates steady for a third month.", "example_ko": "중앙은행은 석 달째 금리를 그대로 뒀다."],
@@ -209,12 +219,14 @@ struct MockState {
                "usages": [["pattern": "add N km of X", "note": "대표", "example": "The city will add 40 km of bike lanes by 2027.", "example_ko": "시는 2027년까지 자전거 도로 40km를 더 놓는다."]],
                "created_at": 1_766_000_000_000],
     ]
-    /// 표현에 links(그 표현에서 나간 것)·backlinks 붙이기 (2026-11-18) + explain·memo_level (2026-12-24 제안)
+    /// 표현에 links(그 표현에서 나간 것)·backlinks 붙이기 (2026-11-18) + explain·memo_level·memo_at (2026-12-24)
     private func decoratePhrase(_ p: [String: Any]) -> [String: Any] {
         var o = p
         if let id = p["id"] as? String {
-            o["explain"] = Self.explains[id] ?? NSNull()
-            o["memo_level"] = id == "p1" ? (Int(ProcessInfo.processInfo.environment["LBN_MEMOLEVEL"] ?? "") ?? 0) : 0   // LBN_MEMOLEVEL=1: p1을 외움 단계로(용법 셋 다 열림)
+            o["explain"] = Self.explains[id] ?? madeExplains[id] ?? NSNull()
+let base = id == "p1" ? (Int(ProcessInfo.processInfo.environment["LBN_MEMOLEVEL"] ?? "") ?? 0) : 0   // LBN_MEMOLEVEL=1: p1을 한 번 통과한 것으로(용법 셋 다 열림)
+            o["memo_level"] = base + (memoPassed[id] ?? 0)
+            o["memo_at"] = NSNull()
         }
         o["links"] = links.filter { fromKind($0) == "phrase" && $0["from_highlight"] as? String == p["id"] as? String }.map(decorateLink)
         o["backlinks"] = links.filter { $0["to_kind"] as? String == "phrase" && $0["to_id"] as? String == p["id"] as? String }.map(decorateBacklink)
@@ -296,7 +308,7 @@ struct MockState {
     }
 
     mutating func handle(method: String, path: String, query: String, body: [String: Any]) -> (Int, Any) {
-        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain", "pattern", "sub", "reviews", "carry", "rewrites", "fresh"]
+        let known: Set<String> = ["api", "auth", "articles", "sentences", "phrases", "quiz", "results", "sessions", "log", "logs", "review", "attempts", "merge", "split", "export", "bookmark", "ask", "highlights", "drills", "next", "answer", "pass", "session-start", "settings", "batch", "trash", "restore", "memo", "free", "related", "links", "void", "grading", "mastered", "test", "weight", "note", "structure", "qa", "structures", "marks", "explain", "pattern", "sub", "reviews", "carry", "rewrites", "fresh", "start", "seen", "result", "finish"]
         let parts = path.split(separator: "/").map(String.init)   // ["api", ...]
         let id = parts.first { !known.contains($0) } ?? ""
         let route = method + " /" + parts.map { known.contains($0) ? $0 : ":id" }.joined(separator: "/")
@@ -504,6 +516,46 @@ struct MockState {
                         "last_correct": l.map { $0.0 } ?? NSNull(), "last_at": l.map { $0.1 } ?? NSNull(), "tries": l?.2 ?? 0, "wrong": l?.3 ?? 0,
                         "m_key": mk, "m_last_correct": ml.map { $0.0 } ?? NSNull(), "m_last_at": ml.map { $0.1 } ?? NSNull(), "m_tries": ml?.2 ?? 0, "m_wrong": ml?.3 ?? 0]
             } as [[String: Any]])
+        case "POST /api/phrases/:id/explain":
+            guard let p = phrases.first(where: { $0["id"] as? String == id }) else { return (404, ["error": "표현을 찾을 수 없습니다"]) }
+            if ProcessInfo.processInfo.environment["LBN_EXPLAINFAIL"] == "1" { return (429, ["error": "하루 Claude 호출 상한(300)에 닿았습니다"]) }   // 화면 확인용
+            if let had = Self.explains[id] ?? madeExplains[id] { return (200, had) }
+            let ph = p["phrase"] as! String
+            madeExplains[id] = ["nuance": "(모의) '\(ph)'의 느낌 한 문단.", "usages": [["pattern": ph, "note": "대표", "example": "(mock) A simple example.", "example_ko": "(모의) 간단한 예문."]], "created_at": Date().ms]
+            return (200, madeExplains[id]!)
+        case "GET /api/phrases/memo": return (200, ["memo": memo ?? NSNull()] as [String: Any])
+        case "POST /api/phrases/memo/start":
+            let had = memo != nil
+            if !had { memo = ["id": nextId("mm"), "started_at": Date().ms, "ended_at": NSNull(), "items": [[String: Any]]()] }
+            var o = memo!; o["resumed"] = had; return (200, o)
+        case "PUT /api/phrases/memo/:id/seen", "PUT /api/phrases/memo/:id/result":
+            guard var m = memo, m["id"] as? String == id else { return (409, ["error": "이미 끝난 암기장입니다"]) }
+            let pid = body["phrase_id"] as? String ?? ""
+            var items = m["items"] as! [[String: Any]]
+            guard let pi = phrases.firstIndex(where: { $0["id"] as? String == pid }) else { return (404, ["error": "표현을 찾을 수 없습니다"]) }
+            let k = items.firstIndex { $0["phrase_id"] as? String == pid }
+            if route.hasSuffix("/seen") {
+                if k == nil { items.append(["phrase_id": pid, "seen_at": Date().ms, "recall": NSNull(), "advanced": NSNull(), "passed": false, "drill_id": NSNull(), "tested_at": NSNull()]) }
+                m["items"] = items; memo = m
+                return (200, ["ok": true, "phrase_id": pid, "seen_at": Date().ms])
+            }
+            guard let k else { return (400, ["error": "이 암기장에서 본 표현이 아닙니다"]) }
+            let recall = body["recall"] as? Bool ?? false
+            var adv: Bool?
+            if recall, let did = body["drill_id"] as? String {
+                guard let d = drills.first(where: { $0["id"] as? String == did && $0["phrase_id"] as? String == pid }), let f = d["feedback"] as? [String: Any] else { return (400, ["error": "이 암기장에서 받은 내 문장 채점이 아닙니다"]) }
+                adv = f["used_expression"] as? Bool == true && ["A", "B"].contains(d["grade"] as? String ?? "")
+            }
+            let passed = recall && adv == true, failed = !recall || adv == false
+            let had = !(phrases[pi]["mastered_at"] is NSNull) && phrases[pi]["mastered_at"] != nil
+            if passed { memoPassed[pid, default: 0] += 1; if !had { phrases[pi]["mastered_at"] = Date().ms } }
+            if failed, had { phrases[pi]["mastered_at"] = NSNull() }
+            items[k]["recall"] = recall; items[k]["advanced"] = adv ?? NSNull(); items[k]["passed"] = passed; items[k]["drill_id"] = body["drill_id"] ?? NSNull(); items[k]["tested_at"] = Date().ms
+            m["items"] = items; memo = m
+            return (200, ["ok": true, "phrase_id": pid, "recall": recall, "advanced": adv ?? NSNull(), "passed": passed, "mastered_at": phrases[pi]["mastered_at"] ?? NSNull(), "revoked": failed && had, "memo_level": memoPassed[pid] ?? 0] as [String: Any])
+        case "POST /api/phrases/memo/:id/finish":
+            guard var m = memo else { return (404, ["error": "암기장을 찾을 수 없습니다"]) }
+            m["ended_at"] = Date().ms; memo = nil; return (200, m)
         case "GET /api/phrases":
             let q = query.split(separator: "=").dropFirst().joined().removingPercentEncoding?.lowercased() ?? ""
             return (200, phrases.filter { q.isEmpty || ($0["phrase"] as! String).lowercased().contains(q) || ($0["meaning"] as! String).lowercased().contains(q) }.reversed().map(decoratePhrase) as [[String: Any]])
