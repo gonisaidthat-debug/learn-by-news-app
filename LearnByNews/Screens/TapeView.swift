@@ -37,11 +37,13 @@ struct TapeView: View {
                     articlePick.padding(.horizontal, 4).padding(.bottom, 8)
                     controls.padding(.bottom, 6)
                     if let p = t.current {
-                        // 듣다가 습득 완료 찍기/떼기 (목록 순서는 그대로, 표시만 바뀐다)
+                        // 듣다가 도장 떼기만(목록 순서는 그대로, 표시만 바뀐다). 찍는 단추는 없다 — 표현장에서 외워야(goni 2026-12-24)
                         HStack(spacing: 14) {
-                            Tiny(title: p.isMastered ? "다시 보기 ↻\u{FE0E}" : "습득 완료 ✓\u{FE0E}", color: p.isMastered ? Theme.pencil : Theme.grade(.A), size: 18) { Task { await t.toggleMastered(p) } }
-                                .keyboardShortcut("m", modifiers: [])
-                            if p.isMastered { MasteredStamp().scaleEffect(0.85) }
+                            if p.isMastered {
+                                Tiny(title: "다시 보기 ↻\u{FE0E}", color: Theme.pencil, size: 18) { Task { await t.toggleMastered(p) } }
+                                    .keyboardShortcut("m", modifiers: [])
+                                MasteredStamp().scaleEffect(0.85)
+                            }
                             Spacer(minLength: 0)
                             StarRow(stars: p.stars, size: 16) { w in Task { await t.setWeight(p, w) } }   // 중요도 별
                         }

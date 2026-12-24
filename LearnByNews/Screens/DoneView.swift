@@ -159,10 +159,10 @@ final class DoneModel: ObservableObject {
         guard var d = data else { return }
         do {
             if let ex = d.phrases.first(where: { $0.sentenceId == sid && $0.phrase == e.phrase }), let i = d.phrases.firstIndex(where: { $0.id == ex.id }) {
-                // 붙은 포스트잇을 다시 누르면 떼는 게 아니라 습득 완료 토글 (goni 2026-11-18 "포스트잇 떼기 자체를 습득 완료로"). 지우는 건 표현장의 ×뿐
-                let on = !ex.isMastered
-                d.phrases[i].masteredAt = try await SyncManager.shared.setMastered(ex.id, on: on)
-                AppLog.shared.info("notebook", on ? "phrase mastered" : "phrase unmastered", ["id": ex.id])
+                // 붙은 포스트잇: 찍힌 도장을 떼기만("다시 보기 ↻"). 원클릭으로 찍는 건 없앴다(goni 2026-12-24 "표현장에서 외워야 습득 완료가 가능"). 지우는 건 표현장의 ×·"붙여 둠 ✓"
+                guard ex.isMastered else { return }
+                d.phrases[i].masteredAt = try await SyncManager.shared.setMastered(ex.id, on: false)
+                AppLog.shared.info("notebook", "phrase unmastered", ["id": ex.id])
             } else {
                 let p = try await SyncManager.shared.savePhrase(e, sentenceId: sid, articleId: d.id, articleTitle: d.title, sentenceText: d.sentences.first { $0.id == sid }?.text)
                 d.phrases.append(p)

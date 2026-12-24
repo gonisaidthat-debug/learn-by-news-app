@@ -225,11 +225,7 @@ final class PhraseTestModel: ObservableObject {
             if let j = items.firstIndex(where: { $0.id == it.id }) { items[j].weight = saved }
         } catch { err = error.localizedDescription }
     }
-    /// 맞힌 김에 습득 완료 (표현장에 남고 응용·시험에서 빠진다)
-    func master() async {
-        guard let it = current else { return }
-        do { _ = try await SyncManager.shared.setMastered(it.id, on: true); mastered.insert(it.id) } catch { err = error.localizedDescription }
-    }
+    // "습득 완료 ✓"(맞힌 김에 찍기)는 뺐다(goni 2026-12-24 "원클릭으로 습득 완료 찍는 로직은 이제 없애줘. 표현장에서 외워야"). 도장은 표현장 암기(서버 계약 뒤)로만
 }
 
 struct PhraseTestView: View {
@@ -433,13 +429,10 @@ struct PhraseTestView: View {
                         }
                     } else if m.drill != nil || m.drillQueued {
                         Tiny(title: "다음 ↵\u{FE0E}", color: m.revealed == .right ? Theme.grade(.A) : Theme.red) { m.next(); focused = true }.keyboardShortcut(.return, modifiers: [])
-                        if m.revealed == .right, !m.mastered.contains(it.id), !it.isMastered { Tiny(title: "습득 완료 ✓\u{FE0E}") { Task { await m.master() } } }
                         if m.revealed == .wrong, it.isMastered { MutedText(text: "도장 뗌") }
                     } else if m.revealed == .right {
                         Tiny(title: "맞았다 ○ · 다음 ↵\u{FE0E}", color: Theme.grade(.A)) { m.next(); focused = true }.keyboardShortcut(.return, modifiers: [])
                         if m.mode == .meaning { Tiny(title: "사실 몰랐다 ×", color: Theme.red) { m.unhit(); focused = true }.help("글자가 비슷해서 맞음으로 쳤지만 사실은 몰랐다 → 몰랐다로 기록") }
-                        if m.mastered.contains(it.id) { MutedText(text: "습득 완료로 찍었다") }
-                        else { Tiny(title: "습득 완료 ✓\u{FE0E}") { Task { await m.master() } }.help("다 익혔다. 표현장에 남고 응용·시험에서 빠진다") }
                     } else {
                         Tiny(title: m.revealed == .shown ? "알았다 ○" : "그래도 알았다 ○", color: Theme.grade(.A)) { m.mark(true); focused = true }.keyboardShortcut("1", modifiers: [])
                         Tiny(title: it.isMastered ? "몰랐다 × · 도장 뗌" : "몰랐다 ×", color: Theme.red) { m.mark(false); focused = true }.keyboardShortcut("2", modifiers: [])

@@ -198,9 +198,24 @@ struct MockState {
         }
         return o
     }
-    /// 표현에 links(그 표현에서 나간 것)·backlinks 붙이기 (2026-11-18)
+    /// 표현 설명 시드 (goni 2026-12-24 표현장 카드, 계약 제안 중): p1은 느낌 + 용법 셋(단계 0이면 대표 하나만 보인다), p2는 용법 하나
+    static let explains: [String: [String: Any]] = [
+        "p1": ["nuance": "'유지하다(keep)'보다 흔들릴 수 있는 걸 붙들고 버틴다는 그림. 금리·가격처럼 움직이려는 수치를 바꾸지 않고 두는 데 쓰고, 중앙은행 기사에서 거의 굳은 말이다.",
+               "usages": [["pattern": "hold rates steady", "note": "대표", "example": "The central bank held rates steady for a third month.", "example_ko": "중앙은행은 석 달째 금리를 그대로 뒀다."],
+                          ["pattern": "hold (something) steady", "note": "손·시선", "example": "She held the camera steady and waited.", "example_ko": "그녀는 카메라를 흔들리지 않게 잡고 기다렸다."],
+                          ["pattern": "hold steady (at)", "note": "자동사", "example": "Unemployment held steady at 4 percent.", "example_ko": "실업률은 4퍼센트에서 그대로였다."]],
+               "created_at": 1_766_000_000_000],
+        "p2": ["nuance": "'늘리다(increase)'가 아니라 있는 것에 덧붙여 길이를 더한다는 느낌. 뒤에 거리·수량이 바로 온다.",
+               "usages": [["pattern": "add N km of X", "note": "대표", "example": "The city will add 40 km of bike lanes by 2027.", "example_ko": "시는 2027년까지 자전거 도로 40km를 더 놓는다."]],
+               "created_at": 1_766_000_000_000],
+    ]
+    /// 표현에 links(그 표현에서 나간 것)·backlinks 붙이기 (2026-11-18) + explain·memo_level (2026-12-24 제안)
     private func decoratePhrase(_ p: [String: Any]) -> [String: Any] {
         var o = p
+        if let id = p["id"] as? String {
+            o["explain"] = Self.explains[id] ?? NSNull()
+            o["memo_level"] = id == "p1" ? (Int(ProcessInfo.processInfo.environment["LBN_MEMOLEVEL"] ?? "") ?? 0) : 0   // LBN_MEMOLEVEL=1: p1을 외움 단계로(용법 셋 다 열림)
+        }
         o["links"] = links.filter { fromKind($0) == "phrase" && $0["from_highlight"] as? String == p["id"] as? String }.map(decorateLink)
         o["backlinks"] = links.filter { $0["to_kind"] as? String == "phrase" && $0["to_id"] as? String == p["id"] as? String }.map(decorateBacklink)
         o["mastery_log"] = masteryLog.filter { $0["phrase_id"] as? String == p["id"] as? String }.sorted { ($0["created_at"] as! Int64) > ($1["created_at"] as! Int64) }

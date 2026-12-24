@@ -119,11 +119,46 @@ struct Phrase: Codable, Identifiable, Hashable {
     var seq: Int?               // 붙인 순서 번호(1부터, 2026-11-18). 범위 재생·시험에 쓴다. 지워도 뒤 번호는 안 당겨진다
     var weight: Int?            // 중요도 별 0~3 (2026-11-19): 응용 출제에서 별 하나당 이틀 먼저, 시험은 같은 묶음 안에서 별 많은 것부터
     var note: String?           // 표현 내 메모 (2026-11-19 "breakout 도약이라고 해석됨")
+    var explain: PhraseExplain? // 느낌 + 용법·예문 (goni 2026-12-24 표현장 카드. 서버 계약 제안 중 — 없으면 카드에 칸이 없다)
+    var memoLevel: Int?         // 암기 단계 제안: 0 아직 · 1 외움 · 2 이상 습득 완료 뒤 고도화 (서버 계약 제안 중)
+    var memoAt: Int64?
     var stars: Int { max(0, min(3, weight ?? 0)) }
     var isMastered: Bool { masteredAt != nil }
+    /// 카드에 보여 줄 용법 수: 대표 하나부터, 단계가 오를 때마다 둘씩 더(설명을 한 번에 다 받아도 여기서 자른다)
+    var visibleUsages: Int { 1 + 2 * max(0, memoLevel ?? 0) }
 
     init(id: String, phrase: String, meaning: String, sentenceId: String, articleId: String, createdAt: Int64, sentenceText: String? = nil, articleTitle: String? = nil, backlinks: [Backlink]? = nil, masteredAt: Int64? = nil, seq: Int? = nil, weight: Int? = nil, note: String? = nil) {
         self.id = id; self.phrase = phrase; self.meaning = meaning; self.sentenceId = sentenceId; self.articleId = articleId; self.createdAt = createdAt; self.sentenceText = sentenceText; self.articleTitle = articleTitle; self.backlinks = backlinks; self.masteredAt = masteredAt; self.seq = seq; self.weight = weight; self.note = note
+    }
+}
+
+/// 표현 설명 (goni 2026-12-24 "그 표현의 느낌을 잘 살리게 설명… 용법과 간단한 예문… 대표적인 것부터"): 계약 제안 중이라 필드가 빠져도 디코딩이 실패하지 않게 전부 느슨하게 읽는다
+struct PhraseExplain: Codable, Hashable {
+    var nuance: String          // 한국어 뜻이 같아 보이는 다른 표현과 무엇이 다른지 한 문단
+    var usages: [PhraseUsage]   // 대표적인 것부터
+    var level: Int?             // 서버가 "열린 개수"를 주면 그 수(없으면 Phrase.visibleUsages)
+    var createdAt: Int64?
+    init(nuance: String, usages: [PhraseUsage], level: Int? = nil, createdAt: Int64? = nil) { self.nuance = nuance; self.usages = usages; self.level = level; self.createdAt = createdAt }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        nuance = (try? c.decodeIfPresent(String.self, forKey: .nuance)) ?? ""
+        usages = (try? c.decodeIfPresent([PhraseUsage].self, forKey: .usages)) ?? []
+        level = try? c.decodeIfPresent(Int.self, forKey: .level)
+        createdAt = try? c.decodeIfPresent(Int64.self, forKey: .createdAt)
+    }
+}
+struct PhraseUsage: Codable, Hashable {
+    var pattern: String         // 틀: "A weighs on B"
+    var note: String            // 짧은 꼬리표: "마음", "조심"
+    var example: String         // 영어 예문
+    var exampleKo: String       // 우리말
+    init(pattern: String, note: String = "", example: String, exampleKo: String) { self.pattern = pattern; self.note = note; self.example = example; self.exampleKo = exampleKo }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pattern = (try? c.decodeIfPresent(String.self, forKey: .pattern)) ?? ""
+        note = (try? c.decodeIfPresent(String.self, forKey: .note)) ?? ""
+        example = (try? c.decodeIfPresent(String.self, forKey: .example)) ?? ""
+        exampleKo = (try? c.decodeIfPresent(String.self, forKey: .exampleKo)) ?? ""
     }
 }
 

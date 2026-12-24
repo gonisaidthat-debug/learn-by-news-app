@@ -774,12 +774,14 @@ struct StickyRow: View {
                     let done = saved && (mastered?(e) ?? false)
                     Sticky(phrase: e.phrase, meaning: e.meaning, index: i, pinned: saved, mastered: done, note: note?(e),
                            speak: onSpeak != nil, stars: stars?(e) ?? 0, onStars: onStars == nil ? nil : { w in onStars?(e, w) }, onNote: onNote == nil ? nil : { onNote?(e) })
-                    FlowLayout(spacing: 12) {   // 아래 줄: 써 보기 ✎ · 엮기 ⟷ · 표현장 ⧉ · (표현장에 ＋ / 습득 완료 ✓ / 다시 보기 ↻)
+                    FlowLayout(spacing: 12) {   // 아래 줄: 써 보기 ✎ · 엮기 ⟷ · 표현장 ⧉ · (표현장에 ＋ / 다시 보기 ↻). "습득 완료 ✓" 원클릭은 뺐다(goni 2026-12-24 "표현장에서 외워야 습득 완료가 가능")
                         if let onTry { TryButton(title: openPhrase == e.phrase ? "접기" : "써 보기 ✎\u{FE0E}", count: openPhrase == e.phrase ? 0 : (counts[e.phrase] ?? 0)) { onTry(e) } }
                         if saved, let onLink { Tiny(title: linkLabel?(e) ?? "엮기 ⟷\u{FE0E}", size: 17) { onLink(e) } }
                         if saved, let onOpen { Tiny(title: "표현장 ⧉\u{FE0E}", size: 17) { onOpen(e) } }
-                        Tiny(title: !saved ? "표현장에 ＋" : done ? "다시 보기 ↻\u{FE0E}" : "습득 완료 ✓\u{FE0E}", color: !saved ? Theme.pencil : done ? Theme.pencil : Theme.grade(.A), size: 17) { onTap(e) }
-                            .help(!saved ? "이 표현을 표현장에 붙인다" : done ? "습득 완료를 되돌린다" : "습득 완료(표현장에 남고 응용·시험지에서 빠짐). 떼려면 표현장에서 ×")
+                        if !saved || done {
+                            Tiny(title: !saved ? "표현장에 ＋" : "다시 보기 ↻\u{FE0E}", color: Theme.pencil, size: 17) { onTap(e) }
+                                .help(!saved ? "이 표현을 표현장에 붙인다" : "습득 완료를 되돌린다")
+                        }
                     }
                     .padding(.leading, 6)
                     if noting == e.phrase, let onSaveNote {
